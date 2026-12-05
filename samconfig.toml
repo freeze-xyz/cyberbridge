@@ -1,0 +1,5 @@
+version = 0.1
+
+[default.global.parameters]
+region = "ap-southeast-5"
+stack_name = "cyberbridge-phase-1"

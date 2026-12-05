@@ -1,0 +1,65 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+.aws/
+.aws-sam/
+samconfig.local.*
+.netrc
+credentials
+credentials.*
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+
+# Python environments, bytecode, tooling and coverage
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Frontend tooling and build products
+node_modules/
+.npm/
+.next/
+.vite/
+coverage/
+build/
+dist/
+
+# Local data, evidence and diagnostics
+/.local/
+/local-data/
+uploads/
+/artifacts/
+/tmp/
+*.sqlite
+*.sqlite3
+*.log
+*.zip
+*.tmp
+
+# Editor, OS and swap files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
