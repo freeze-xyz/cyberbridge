@@ -24,12 +24,15 @@ def _valid_content(value: object, maximum: int) -> bool:
 class AdviceRequest:
     prompt: str = field(repr=False)
     max_tokens: int = 512
+    system: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not _valid_content(self.prompt, 8_000):
             raise ValueError("Advice prompt must contain 1 to 8000 printable characters")
         if type(self.max_tokens) is not int or not 1 <= self.max_tokens <= 1_024:
             raise ValueError("max_tokens must be an integer between 1 and 1024")
+        if self.system is not None and not _valid_content(self.system, 3000):
+            raise ValueError("System instructions must contain bounded printable text")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +62,7 @@ class ConverseClient(Protocol):
         modelId: str,
         messages: list[dict[str, object]],
         inferenceConfig: dict[str, int],
+        system: list[dict[str, str]] = ...,
     ) -> Mapping[str, object]: ...
 
 
@@ -71,10 +75,12 @@ class BedrockAIProvider:
 
     def advise(self, request: AdviceRequest) -> Advice:
         try:
+            system = {"system": [{"text": request.system}]} if request.system else {}
             response = self._client.converse(
                 modelId=self._model_id,
                 messages=[{"role": "user", "content": [{"text": request.prompt}]}],
                 inferenceConfig={"maxTokens": request.max_tokens},
+                **system,
             )
         except Exception:
             raise AIProviderError("Bedrock request failed") from None

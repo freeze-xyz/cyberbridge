@@ -37,6 +37,7 @@ class Assessment:
     recorded_at: str
     questionnaire_version: int
     answers: dict[str, str]
+    incident_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +52,8 @@ class Workspace:
     assessments: tuple[Assessment, ...] = ()
     asset_receipts: dict[str, str] = field(default_factory=dict, repr=False)
     secure: dict = field(default_factory=dict)
+    investigations: dict = field(default_factory=dict)
+    recoveries: dict = field(default_factory=dict)
 
     def business_repository(self, scope: BusinessScope) -> InMemoryBusinessRepository:
         repository = InMemoryBusinessRepository((self.profile,))
@@ -110,6 +113,8 @@ def read_workspace(payload: str, business_id: str) -> Workspace:
             assessments=tuple(Assessment(**value) for value in data.get("assessments", [])),
             asset_receipts=data.get("asset_receipts", {}),
             secure=data.get("secure", {}),
+            investigations=data.get("investigations", {}),
+            recoveries=data.get("recoveries", {}),
         )
         if any(record.business_id != business_id for name in RECORD_FIELDS.values()
                for record in getattr(workspace, name)):

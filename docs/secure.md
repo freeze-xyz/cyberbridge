@@ -1,5 +1,7 @@
 # Phase 3 Secure architecture
 
+See [Phase 4 architecture](verify-recover.md) for investigation and incident references and the Recover-to-Secure reassessment link.
+
 ## Questionnaire and risk rules
 
 The core module contract remains version 1. Secure declares questionnaire version 2 and uses the same Business Security Context Engine to resolve the business and selected assets. Six topics apply to every business. Cloud sharing and website administration are included when onboarding or a registered asset makes them relevant. The assessment stores all four answer choices. Only **No** creates a new self-reported finding. **Not sure** and **Not applicable** are stored separately, and unresolved prior findings require reassessment if the latest answer leaves the control unknown or outside scope.

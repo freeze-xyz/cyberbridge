@@ -14,6 +14,7 @@ from ..core.validation import identifier
 from ..services import adaptive, captures
 from ..services.website_lab import MODES, WebsiteLab
 from . import inputs
+from .activity import WorkspaceActivity
 from .service import BusinessConflict, MissingRecord
 from .sqlite_store import ImageWrite, SQLiteStore
 from .storage import Assessment, Workspace
@@ -100,20 +101,27 @@ class SecureWorkspace:
                 "action_order": recommended_order(issues, retained),
                 "captures": gallery, "capture_guides": captures.CAPTURE_GUIDES, "capture_available": self.images is not None,
                 "fixture_available": self.lab is not None, "website_checks": workspace.secure.get("website_checks", []),
+                "incident_options": [{"id": item.record_id, "title": item.title}
+                                     for item in workspace.incidents if item.record_id in workspace.recoveries],
                 "analysis_fixture": synthetic_fixture(), "history": workspace.secure.get("history", [])}
 
     def assess(self, actor: str, data: object) -> Workspace:
-        data = inputs.fields(data, {"request_id", "answers"})
+        data = inputs.fields(data, {"request_id", "answers"}, {"incident_id"})
         assessment_id = f"advanced-{inputs.operation_id(data['request_id'])}"
+        incident_id = data.get("incident_id")
+        if incident_id is not None:
+            identifier(incident_id, "incident ID")
 
         def assess(scope, workspace):
             previous = next((item for item in workspace.assessments if item.assessment_id == assessment_id), None)
             if previous:
-                if previous.answers != data["answers"]:
+                if previous.answers != data["answers"] or previous.incident_id != incident_id:
                     raise BusinessConflict("This request ID already belongs to a different set of answers")
                 return workspace
             if len(workspace.assessments) >= 100:
                 raise BusinessConflict("The workspace has reached its assessment limit")
+            if incident_id is not None and incident_id not in workspace.recoveries:
+                raise MissingRecord("Incident is unavailable")
             website, cloud = _profile_platforms(workspace)
             rules = adaptive.applicable_rules(workspace.assets, website=website, cloud=cloud)
             supplied = inputs.fields(data["answers"], {item.key for item in rules})
@@ -121,18 +129,21 @@ class SecureWorkspace:
             chosen = (adaptive.affected_asset(rule, workspace.assets) for rule in rules)
             asset_ids = tuple(dict.fromkeys(item.record_id for item in chosen if item is not None))
             repository = workspace.business_repository(scope)
-            context = BusinessSecurityContextEngine(self.platform.access, repository)
+            context = BusinessSecurityContextEngine(self.platform.access, repository, WorkspaceActivity(workspace))
             request = ModuleRequest("secure", asset_ids=asset_ids, parameters={
                 "assessment_mode": "adaptive", "assessment_id": assessment_id,
                 "profile_website": website, "profile_cloud": cloud, **answers,
             })
             checked = ModuleRunner(self.platform.registry, context, repository).run(actor, scope.business_id, request)
-            return self._apply(workspace, rules, answers, checked.findings, assessment_id)
+            result = self._apply(workspace, rules, answers, checked.findings, assessment_id, incident_id)
+            if incident_id is not None:
+                result = self.platform.response.track_reassessment(result, incident_id, assessment_id)
+            return result
 
         return self.platform._change(actor, assess)
 
     @staticmethod
-    def _apply(workspace, rules, answers, observations, assessment_id):
+    def _apply(workspace, rules, answers, observations, assessment_id, incident_id=None):
         now = _now()
         issues = dict(workspace.secure.get("issues", {}))
         findings = {item.record_id: item for item in workspace.findings}
@@ -172,7 +183,7 @@ class SecureWorkspace:
                                 "source": "questionnaire", "assessment_id": assessment_id, "answer": answer,
                                 "asset_id": current["asset_id"], "priority": current["priority"], "recorded_at": now})
 
-        checked = Assessment(assessment_id, now, adaptive.VERSION, answers)
+        checked = Assessment(assessment_id, now, adaptive.VERSION, answers, incident_id)
         secure = workspace.secure | {"issues": issues, "history": history}
         return replace(workspace, secure=secure, assessments=(*workspace.assessments, checked),
                        findings=tuple(findings.values()), actions=tuple(actions.values()))

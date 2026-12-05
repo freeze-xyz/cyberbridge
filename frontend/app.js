@@ -1,7 +1,7 @@
 "use strict";
 
 const app = document.querySelector("#app");
-const state = {session: null, workspace: null, setup: null, secure: null, step: 0, onboarding: {}, asset: null, menu: false,
+const state = {session: null, workspace: null, setup: null, secure: null, response: null, step: 0, onboarding: {}, asset: null, menu: false,
   notice: "", failure: "", assessmentId: null, websiteId: null, captureId: null};
 const drawings = {
   shield:'<path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
@@ -40,8 +40,8 @@ const groups = [
 ];
 const services = [
   ["secure", "Secure", "Understand your current practices", "Review the accounts, software and customer information your team relies on. Get practical follow-up actions.", "Assessment available", "shield"],
-  ["verify", "Verify", "Check before you trust", "Email, invoice and screenshot review will help you decide what to trust before you act.", "In development", "verify"],
-  ["recover", "Recover", "Respond and get back on track", "Guided incident response and evidence-based reassessment will help your team plan what to do after an incident.", "In development", "recover"],
+  ["verify", "Verify", "Check before you trust", "Review a message, compare invoice fields or inspect a link before you act.", "Offline reviews available", "verify"],
+  ["recover", "Recover", "Respond and get back on track", "Build a response plan, preserve evidence and follow up on reported incidents.", "Guided playbooks available", "recover"],
 ];
 
 function esc(value) {
@@ -72,6 +72,7 @@ function themeButton() {
 }
 
 async function request(url, method = "GET", data) {
+  const session = state.session;
   const options = {method, credentials:"same-origin", cache:"no-store"};
   if (data !== undefined) {
     options.headers = {"content-type":"application/json"};
@@ -80,7 +81,7 @@ async function request(url, method = "GET", data) {
   let response;
   try { response = await fetch(url, options); } catch { throw new Error("Connection lost. Try again when the local server is running."); }
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401 && state.session?.development && state.session.authenticated && url !== "/api/dev/sign-in") {
+  if (response.status === 401 && state.session === session && session?.development && session.authenticated && url !== "/api/dev/sign-in") {
     clearWorkspace({...state.session, authenticated:false});
     navigate("sign-in");
   }
@@ -89,15 +90,19 @@ async function request(url, method = "GET", data) {
 }
 
 function clearWorkspace(session) {
-  Object.assign(state,{session,workspace:null,setup:null,secure:null,step:0,onboarding:{},asset:null,
+  Object.assign(state,{session,workspace:null,setup:null,secure:null,response:null,step:0,onboarding:{},asset:null,
     assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
 }
 
 async function loadWorkspace() {
+  const session = state.session;
   const [workspace, setup] = await Promise.all([request("/api/workspace"), request("/api/setup")]);
+  const [secure, response] = workspace.workspace ? await Promise.all([request("/api/secure"), request("/api/verify")]) : [null,null];
+  if (state.session !== session) return;
   state.workspace = workspace.workspace;
   state.setup = setup;
-  if (state.workspace) state.secure = (await request("/api/secure")).secure;
+  state.secure = secure?.secure || null;
+  state.response = response?.response || null;
 }
 
 function navigate(route) {
@@ -167,7 +172,7 @@ function appShell(route, content) {
     <div class="workspace-label">${tile("building")}<strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div>
     <nav class="sidebar-nav" aria-label="Workspace">${groups.map(([heading, entries]) =>
     `${heading ? `<span class="nav-caption">${heading}</span>` : ""}${entries.map(([href,label,graphic]) =>
-      `<a href="#${href}"${current(route.startsWith("secure-") ? "secure" : route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
+      `<a href="#${href}"${current(/^(secure|verify|recover)-/.exec(route)?.[1] || route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
     <div class="sidebar-footer"><a href="#home" class="button secondary compact">Website home</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
@@ -195,7 +200,10 @@ function metric(title, count, detail, graphic) {
 function orderedActions(data) {
   const priorities = new Map(data.findings.map(finding => [finding.record_id,severityRank[finding.severity]]));
   const order = new Map(state.secure?.action_order.map((id,index) => [id,index]) || []);
+  const recovery = new Map((state.response?.incidents || []).flatMap(incident => incident.tasks.map((task,index) =>
+    [task.id, {urgent:0,high:1,prompt:2}[incident.plan.urgency] * 4 + index])));
   return [...data.actions].sort((first,second) => (Number(first.status === "done") - Number(second.status === "done")) ||
+    (recovery.get(first.record_id) ?? 20) - (recovery.get(second.record_id) ?? 20) ||
     (order.get(first.record_id) ?? 100) - (order.get(second.record_id) ?? 100) ||
     (priorities.get(first.finding_id) ?? 5) - (priorities.get(second.finding_id) ?? 5));
 }
@@ -208,7 +216,9 @@ function dashboard() {
     : finding.source_ref === latest.assessment_id)
     .sort((first,second) => severityRank[first.severity] - severityRank[second.severity]) : [];
   const actions = orderedActions(data).filter(action => action.status !== "done");
-  const next = !latest ? ["Start with the self-assessment", "Answer questions about your business and registered assets to identify practical follow-up actions.", "secure", "Start assessment"]
+  const urgent = state.response?.incidents.find(item => item.status !== "closed" && item.plan.urgency === "urgent");
+  const next = urgent ? ["Review your urgent response plan", urgent.title, `recover-case-${esc(urgent.id)}`, "Open Recover"] :
+    !latest ? ["Start with the self-assessment", "Answer questions about your business and registered assets to identify practical follow-up actions.", "secure", "Start assessment"]
     : actions.length ? ["Review your recommended actions", "Prioritize open tasks and track what your team completes.", "actions", "Open Action Center"]
     : ["Reassess when your practices change", "Use a fresh set of answers to keep the workspace up to date.", "secure", "Reassess practices"];
   return `${intro(data.profile.display_name, `${data.profile.sector} · ${data.onboarding.size || "Business workspace"}`, "Security dashboard")}
@@ -228,10 +238,12 @@ function dashboard() {
     ${panel("Registered digital assets",data.assets.length ? data.assets.slice(0,4).map(asset => record(asset.label,
       [labels[asset.kind], asset.locator].filter(Boolean).join(" · "))).join("") : empty("No assets registered yet."),"assets","View assets")}
     ${panel("Recent activity",recentActivity(3),"history","View activity")}
+    ${panel("Saved investigations",investigationHistory(3),"verify","Open Verify")}
+    ${panel("Incident response",incidentHistory(3),"recover","Open Recover")}
     ${panel("Improvements", `<div class="group"><strong>Self-reported</strong>${data.improvements.self_reported.length ?
       data.improvements.self_reported.map(title => record(title,"Reported in your latest assessment")).join("") : empty("No changes reported between assessments yet.")}
       <strong>Independently verified</strong>${empty("No independently verified improvements recorded.")}</div>`)}
-    ${panel("Services",services.map(([route,label,, , status, graphic]) => `<div class="record"><a class="inline" href="#${route}">${icon(graphic)}${label}</a>${tag(status,label === "Secure")}</div>`).join(""))}
+    ${panel("Services",services.map(([route,label,, , status, graphic]) => `<div class="record"><a class="inline" href="#${route}">${icon(graphic)}${label}</a>${tag(status,true)}</div>`).join(""))}
     </div></div>`;
 }
 
@@ -257,8 +269,8 @@ function history() {
   }).join("");
   return `${intro("Activity and incident history","Review your completed assessments and recorded incidents.")}
     <div class="stack">${panel("Assessment history",assessments || empty("No assessments completed yet."))}
-    ${panel("Incidents",data.incidents.length ? data.incidents.map(item => record(item.title,"",tag(labels[item.status] || item.status))).join("") :
-      empty("No incidents recorded."))}</div>`;
+    ${panel("Investigations",investigationHistory(40),"verify","Open Verify")}
+    ${panel("Incidents",incidentHistory(30),"recover","Open Recover")}</div>`;
 }
 
 function select(name, options, value = "", label = name, required = true) {
@@ -322,7 +334,7 @@ function secureNavigation(route) {
 
 function secure() {
   if (!state.secure) return '<p class="notice">Loading your Secure workspace…</p>';
-  const route = path();
+  const route = path().startsWith("secure-reassess-") ? "secure" : path();
   const pages = {secure:secureAssessment,"secure-findings":secureFindings,"secure-website":secureWebsite,
     "secure-evidence":secureEvidence,"secure-history":secureHistory};
   return `${intro("Secure", "Review business practices, act on findings and record what changes.")}
@@ -331,9 +343,12 @@ function secure() {
 
 function secureAssessment() {
   const {latest,questionnaire} = state.secure;
+  const caseId = workflowRoute(path(),"secure-reassess","incident") || "";
+  const options = Object.fromEntries(state.secure.incident_options.map(item => [item.id,item.title]));
   return `<div class="form-page stack"><p class="notice">Your answers are self-reported. A “Not sure” answer stays unknown. Website and cloud topics depend on your profile and registered assets.</p>
     <form id="assessment" class="card stack"><h2>Business security self-assessment</h2>
     ${latest ? `<p class="muted small">Last completed ${formatDate(latest.recorded_at)}. Answer again to record changes.</p>` : ""}
+    ${Object.keys(options).length ? workflowOptions("incident_id",options,"Link to a Recover incident",caseId,"No incident linked") : ""}
     ${questionnaire.questions.map(question => `<fieldset class="question"><legend>${esc(question.title)}</legend><p>${esc(question.prompt)}</p>
     ${question.asset ? `<p class="question-asset">Relevant asset: ${esc(question.asset)}</p>` : ""}
     <div class="check-grid">${questionnaire.answers.map(answer => `<label class="choice"><input type="radio" required name="${esc(question.key)}" value="${answer}">${labels[answer]}</label>`).join("")}</div></fieldset>`).join("")}
@@ -438,7 +453,8 @@ function actions() {
   const rows = orderedActions(data).map(action => {
     const finding = data.findings.find(item => item.record_id === action.finding_id);
     return `<form class="record action-row" data-action-id="${esc(action.record_id)}"><div><div class="record-title">${esc(action.title)}</div>
-      <p>${finding ? `${esc(labels[finding.severity])} priority · ${esc(labels[finding.provenance])}` : "Business action"}</p>${errorBox()}</div>
+      <p>${finding ? `${esc(labels[finding.severity])} priority · ${esc(labels[finding.provenance])}` : action.incident_id ?
+      `<a href="#recover-case-${esc(action.incident_id)}">Open incident</a>` : "Business action"}${action.status === "done" ? " · Reported complete" : ""}</p>${errorBox()}</div>
       <div class="inline">${select("status",["open","in_progress","done"],action.status,"Status")}
       <button class="button secondary compact" type="submit">Save status</button></div></form>`;
   }).join("");
@@ -447,21 +463,13 @@ function actions() {
 }
 
 const upcoming = {
-  verify:["Verify","Prepare to review suspicious messages, invoices and screenshots.",[
-    ["Email and invoice verification","Review sender details, payment changes and the information needed for an independent check.","verify"],
-    ["Screenshot review","Read guidance about suspicious prompts and gather evidence once quarantine is available.","assets"],
-  ]],
-  recover:["Recover","Plan how to respond to incidents and check what changed after recovery.",[
-    ["Incident response","Follow a guided plan for triage, escalation and recovery steps.","recover"],
-    ["Evidence-based reassessment","Revisit actions and record independently verified changes when the workflow is available.","actions"],
-  ]],
   assistant:["AI Assistant","A future place to ask questions about your business security practices.",[
     ["Guided assistance","Live AI requests are disabled. Your business details stay in the current workspace.","assist"],
   ]],
 };
 function futurePage(route) {
   const [title, description, items] = upcoming[route];
-  return `${intro(title,description)}<p class="notice">These features are in development. Evidence uploads are disabled.</p>
+  return `${intro(title,description)}<p class="notice">The assistant is in development. Use Secure, Verify or Recover for current guidance.</p>
     <div class="two-col public-section">${items.map(([name,copy,graphic]) => `<article class="card body-card">${tile(graphic)}
     <h2>${name}</h2><p class="muted">${copy}</p><div>${tag("In development")}</div></article>`).join("")}</div>`;
 }
@@ -492,7 +500,8 @@ function render(focus = false) {
     app.innerHTML = appShell("onboarding",onboarding());
   } else {
     const pages = {dashboard, assets, secure, actions, settings, history};
-    const page = ["secure-findings","secure-website","secure-evidence","secure-history"].includes(route) ? secure() :
+    const page = route === "verify" || route.startsWith("verify-") ? verifyPage(route) :
+      route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
       Object.hasOwn(pages,route) ? pages[route]() : Object.hasOwn(upcoming,route) ? futurePage(route) : dashboard();
     app.innerHTML = appShell(route,page);
   }
@@ -520,13 +529,20 @@ function captureOnboarding(form) {
 }
 
 async function mutation(url, method, data, message) {
+  const session = state.session;
   const response = await request(url,method,data);
+  const refreshSecure = !state.secure || url.startsWith("/api/assets") || url.startsWith("/api/actions");
+  const refreshResponse = !state.response || url.startsWith("/api/actions") || url === "/api/secure/assessments";
+  const [secureUpdate,responseUpdate] = await Promise.all([
+    response.secure || (refreshSecure ? request("/api/secure").then(result => result.secure) : state.secure),
+    response.response || (refreshResponse ? request("/api/verify").then(result => result.response) : state.response),
+  ]);
+  if (state.session !== session) throw new Error("Workspace session changed");
   state.workspace = response.workspace;
-  if (response.secure) state.secure = response.secure;
-  else if (!state.secure || url.startsWith("/api/assets") || url.startsWith("/api/actions")) {
-    state.secure = (await request("/api/secure")).secure;
-  }
+  state.secure = secureUpdate;
+  state.response = responseUpdate;
   state.notice = message;
+  return response;
 }
 
 async function runIn(container, button, operation) {
@@ -588,6 +604,11 @@ app.addEventListener("click", event => {
       await mutation(`/api/secure/evidence/${id}`,"DELETE",{},"Screenshot deleted.");
       render(true);
     });
+  } else if (action === "remove-investigation" && confirm("Remove the saved comparison and indicator details? Linked incident history will remain.")) {
+    runIn(button.closest("main"),button,async () => {
+      await mutation(`/api/verify/investigations/${id}`,"DELETE",{},"Saved investigation details removed.");
+      navigate("verify");
+    });
   }
 });
 
@@ -638,9 +659,28 @@ app.addEventListener("submit", event => {
       render(true);
     } else if (form.id === "assessment") {
       state.assessmentId ||= requestId();
-      await mutation("/api/secure/assessments","POST",{request_id:state.assessmentId,answers:data},"Assessment saved. Results are self-reported.");
+      const {incident_id,...answers} = data;
+      const payload = {request_id:state.assessmentId,answers};
+      if (incident_id) payload.incident_id = incident_id;
+      await mutation("/api/secure/assessments","POST",payload,"Assessment saved. Results are self-reported.");
       state.assessmentId = null;
-      navigate("dashboard");
+      navigate(incident_id ? `recover-case-${incident_id}` : "dashboard");
+    } else if (form.id === "verify-report") {
+      form.dataset.requestId ||= requestId();
+      const request_id = form.dataset.requestId;
+      await mutation("/api/verify/investigations","POST",{...responsePayload(form),request_id},"Investigation saved for review.");
+      navigate(`verify-case-verify-${request_id}`);
+    } else if (form.id === "incident-report") {
+      form.dataset.requestId ||= requestId();
+      const request_id = form.dataset.requestId;
+      const origin = form.dataset.investigationId;
+      const endpoint = origin ? `/api/verify/investigations/${origin}/escalate` : "/api/recover/incidents";
+      const result = await mutation(endpoint,"POST",{...responsePayload(form),request_id},"Reported incident and checklist saved.");
+      const linked = origin && result.response.incidents.find(item => item.investigation_id === origin);
+      navigate(`recover-case-${linked ? linked.id : `incident-${request_id}`}`);
+    } else if (form.dataset.incidentStatus) {
+      await mutation(`/api/recover/incidents/${form.dataset.incidentStatus}`,"PATCH",data,"Reported incident status saved.");
+      render(true);
     } else if (form.id === "website-check") {
       state.websiteId ||= requestId();
       await mutation("/api/secure/website","POST",{request_id:state.websiteId,profile:data.profile,authorized:data.authorized === "on"},

@@ -5,6 +5,7 @@ import json
 import re
 
 from ..core.access import AccessDenied
+from ..core.context import ContextUnavailable
 from ..core.models import AssetKind
 from ..services.questionnaire import ANSWERS, QUESTIONNAIRE_VERSION, QUESTIONS
 from ..services.captures import ImageBusy, ImageUnavailable
@@ -18,6 +19,9 @@ ASSET_PATH = re.compile(r"/api/assets/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
 ACTION_PATH = re.compile(r"/api/actions/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
 FINDING_PATH = re.compile(r"/api/secure/findings/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
 CAPTURE_PATH = re.compile(r"/api/secure/evidence/(image-[0-9a-f]{32})", re.ASCII)
+INVESTIGATION_PATH = re.compile(r"/api/verify/investigations/(verify-[0-9a-f]{32})", re.ASCII)
+ESCALATE_PATH = re.compile(r"/api/verify/investigations/(verify-[0-9a-f]{32})/escalate", re.ASCII)
+INCIDENT_PATH = re.compile(r"/api/recover/incidents/(incident-[0-9a-f]{32})", re.ASCII)
 SECURITY_HEADERS = {
     "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
     "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()",
@@ -75,6 +79,8 @@ def respond_error(error: Exception) -> Response:
         return Response(403, {"error": "Business access denied"})
     if isinstance(error, MissingRecord):
         return Response(404, {"error": str(error)})
+    if isinstance(error, ContextUnavailable):
+        return Response(404, {"error": "The selected business context is unavailable"})
     if isinstance(error, Conflict):
         return Response(409, {"error": str(error)})
     if isinstance(error, StoreUnavailable):
@@ -94,6 +100,8 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
     try:
         if path == "/api/secure" or path.startswith("/api/secure/"):
             return _secure(platform, actor, method, path, data)
+        if path in ("/api/verify", "/api/recover") or path.startswith(("/api/verify/", "/api/recover/")):
+            return _response_workspace(platform, actor, method, path, data)
         if (method, path) == ("GET", "/api/setup"):
             return Response(200, {
                 "onboarding": ONBOARDING_OPTIONS, "asset_kinds": [kind.value for kind in AssetKind],
@@ -121,7 +129,7 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
         else:
             return Response(404, {"error": "This feature is unavailable"})
         return Response(200, {"workspace": present(workspace)})
-    except (HTTPError, ValueError, AccessDenied, MissingRecord, Conflict, StoreUnavailable,
+    except (HTTPError, ValueError, AccessDenied, MissingRecord, ContextUnavailable, Conflict, StoreUnavailable,
             LabBusy, LabUnavailable, ImageBusy, ImageUnavailable) as error:
         return respond_error(error)
 
@@ -148,3 +156,23 @@ def _secure(platform: Platform, actor: str, method: str, path: str, data: dict |
         case _:
             return Response(404, {"error": "This feature is unavailable"})
     return Response(200, {"workspace": present(workspace), "secure": secure.view(workspace)})
+
+
+def _response_workspace(platform: Platform, actor: str, method: str, path: str, data: dict | None) -> Response:
+    workspace_service = platform.response
+    match method, path:
+        case "GET", ("/api/verify" | "/api/recover"):
+            workspace = workspace_service.current(actor)
+        case "POST", "/api/verify/investigations":
+            workspace = workspace_service.investigate(actor, data)
+        case "DELETE", _ if found := INVESTIGATION_PATH.fullmatch(path):
+            workspace = workspace_service.remove_investigation(actor, found[1])
+        case "POST", _ if found := ESCALATE_PATH.fullmatch(path):
+            workspace = workspace_service.report_incident(actor, data, investigation_id=found[1])
+        case "POST", "/api/recover/incidents":
+            workspace = workspace_service.report_incident(actor, data)
+        case "PATCH", _ if found := INCIDENT_PATH.fullmatch(path):
+            workspace = workspace_service.update_incident(actor, found[1], data)
+        case _:
+            return Response(404, {"error": "This feature is unavailable"})
+    return Response(200, {"workspace": present(workspace), "response": workspace_service.view(workspace)})

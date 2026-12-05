@@ -27,6 +27,7 @@ class BusinessConflict(Conflict):
 
 class Platform:
     def __init__(self, store: WorkspaceStore, *, image_store=None, website_lab=None) -> None:
+        from .response_service import ResponseWorkspace
         from .secure_service import SecureWorkspace
 
         self.store = store
@@ -34,6 +35,7 @@ class Platform:
         self.access = BusinessAccess(self.repository)
         self.registry = build_registry()
         self.secure = SecureWorkspace(self, image_store, website_lab)
+        self.response = ResponseWorkspace(self)
 
     def scope(self, actor_id: str) -> BusinessScope | None:
         identifier(actor_id, "actor ID")
@@ -121,6 +123,8 @@ class Platform:
                 return workspace
             if any(finding.asset_id == asset_id for finding in workspace.findings):
                 raise BusinessConflict("An existing finding references this asset")
+            if any(asset_id in item["asset_ids"] for item in (*workspace.investigations.values(), *workspace.recoveries.values())):
+                raise BusinessConflict("An investigation or incident references this asset")
             return replace(workspace, assets=assets)
 
         return self._change(actor_id, remove)
@@ -169,6 +173,10 @@ class Platform:
                 raise MissingRecord("Action is unavailable")
             if current.status is status:
                 return workspace
+            if status is not ActionStatus.DONE and current.incident_id and any(
+                incident.record_id == current.incident_id and incident.status.value == "closed" for incident in workspace.incidents
+            ):
+                raise BusinessConflict("Reopen the incident before changing a completed recovery task")
             secure_update = self.secure.action_changed(workspace, current, status)
             if secure_update is not None:
                 return secure_update
@@ -182,7 +190,7 @@ def present(workspace: Workspace | None) -> dict | None:
     if workspace is None:
         return None
     result = json.loads(workspace_json(workspace))
-    for internal in ("schema", "asset_receipts", "evidence"):
+    for internal in ("schema", "asset_receipts", "evidence", "investigations", "recoveries"):
         result.pop(internal)
     result.pop("secure")
     result["finding_statuses"] = {item["finding_id"]: item["status"] for item in workspace.secure.get("issues", {}).values()}

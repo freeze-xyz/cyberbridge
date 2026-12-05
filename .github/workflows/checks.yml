@@ -20,6 +20,7 @@ jobs:
       - run: python -m pip install -r requirements-local.txt
       - run: python -B -X dev -W error -m unittest discover -s tests -v
       - run: node --check frontend/app.js
+      - run: node --check frontend/response.js
       - run: python -m pip install aws-sam-cli==1.174.1
       - run: sam validate --lint --region ap-southeast-5 --template-file template.yaml
       - run: sam build --no-cached --template-file template.yaml

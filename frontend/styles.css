@@ -924,7 +924,7 @@ form {
   color: var(--muted);
 }
 
-input[type=text],select {
+input[type=text],input[type=datetime-local],textarea,select {
   min-width: 0;
   width: 100%;
   min-height: 2.75rem;
@@ -934,6 +934,56 @@ input[type=text],select {
   color: var(--ink);
   padding: .55rem .65rem;
   font-weight: 450;
+}
+
+.field textarea {
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.workflow-fields {
+  display: grid;
+  gap: .7rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+
+.workflow-fields legend {
+  padding: 0 .35rem;
+}
+
+.compare-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.compare-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 34rem;
+}
+
+.compare-wrap :is(th,td) {
+  padding: .65rem .55rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.compare-wrap thead {
+  background: var(--soft);
+}
+
+.workflow-status {
+  align-items: flex-end;
+  margin-top: 1rem;
+}
+
+.workflow-timeline {
+  margin: .4rem 0;
+  padding-left: 1.3rem;
+  color: var(--muted);
 }
 
 .check-grid {
