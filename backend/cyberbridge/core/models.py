@@ -70,11 +70,14 @@ class OwnedRecord:
 class DigitalAsset(OwnedRecord):
     label: str
     kind: AssetKind
+    locator: str | None = None
 
     def __post_init__(self) -> None:
         OwnedRecord.__post_init__(self)
         text(self.label, "label", 120)
         enum_value(self.kind, AssetKind, "kind")
+        if self.locator is not None:
+            text(self.locator, "locator", 253)
 
 
 @dataclass(frozen=True, slots=True)

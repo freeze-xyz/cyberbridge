@@ -1,5 +1,7 @@
 # CyberBridge Phase 1 architecture
 
+This document records the Phase 1 decisions and scope. See [Phase 2 architecture](platform.md) for the current website, onboarding, Secure assessment and storage implementation.
+
 ## Decisions
 
 | Decision | Rationale and trade-off |

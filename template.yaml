@@ -1,15 +1,34 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: CyberBridge Phase 1 health endpoint and optional storage foundation
+Description: CyberBridge health endpoint and gated business platform in Malaysia
 
 Parameters:
   ProvisionDataTable:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
+  JwtIssuer:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[^\s?#@]+$'
+    Description: Approved HTTPS OIDC issuer in Malaysia
+  JwtAudience:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9_:/.-]{0,255}$'
+  JwtWorkspaceScope:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9_:/.-]{0,120}$'
 
 Conditions:
-  CreateDataTable: !Equals [!Ref ProvisionDataTable, 'true']
+  InMalaysia: !Equals [!Ref AWS::Region, 'ap-southeast-5']
+  CreateDataTable: !And [!Condition InMalaysia, !Equals [!Ref ProvisionDataTable, 'true']]
+  EnableBusinessApi: !And
+    - !Condition CreateDataTable
+    - !Not [!Equals [!Ref JwtIssuer, '']]
+    - !Not [!Equals [!Ref JwtAudience, '']]
+    - !Not [!Equals [!Ref JwtWorkspaceScope, '']]
 
 Resources:
   HealthApi:
@@ -93,9 +112,100 @@ Resources:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
 
+  PlatformApi:
+    Type: AWS::Serverless::HttpApi
+    Condition: EnableBusinessApi
+    Properties:
+      StageName: '$default'
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Auth:
+        DefaultAuthorizer: BusinessJwt
+        Authorizers:
+          BusinessJwt:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Ref JwtIssuer
+              audience: [!Ref JwtAudience]
+      DefinitionBody:
+        openapi: '3.0.1'
+        info:
+          title: CyberBridge Platform
+          version: '1.0'
+        paths: {}
+
+  PlatformFunction:
+    Type: AWS::Serverless::Function
+    Condition: EnableBusinessApi
+    Properties:
+      CodeUri: backend/
+      Handler: cyberbridge.platform.lambda_api.lambda_handler
+      Runtime: python3.14
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt PlatformRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref PlatformLogGroup
+      Environment:
+        Variables:
+          CB_DYNAMO_TABLE: !Ref BusinessData
+          CB_JWT_ISSUER: !Ref JwtIssuer
+          CB_JWT_AUDIENCE: !Ref JwtAudience
+          CB_JWT_SCOPE: !Ref JwtWorkspaceScope
+      Events:
+        Workspace:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PlatformApi
+            Path: /api/{proxy+}
+            Method: ANY
+            PayloadFormatVersion: '2.0'
+            Auth:
+              AuthorizationScopes: [!Ref JwtWorkspaceScope]
+
+  PlatformLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: EnableBusinessApi
+    Properties:
+      LogGroupName: !Sub '/cyberbridge/${AWS::StackName}/platform'
+      RetentionInDays: 14
+
+  PlatformRole:
+    Type: AWS::IAM::Role
+    Condition: EnableBusinessApi
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PlatformStorageAndLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem]
+                Resource: !GetAtt BusinessData.Arn
+              - Effect: Allow
+                Action: [dynamodb:ConditionCheckItem, dynamodb:PutItem]
+                Resource: !GetAtt BusinessData.Arn
+                Condition:
+                  ForAnyValue:StringEquals:
+                    dynamodb:EnclosingOperation: [TransactWriteItems]
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${PlatformLogGroup}:log-stream:*'
+
 Outputs:
   HealthUrl:
     Value: !Sub 'https://${HealthApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/health'
   BusinessDataTableName:
     Condition: CreateDataTable
     Value: !Ref BusinessData
+  BusinessApiUrl:
+    Condition: EnableBusinessApi
+    Value: !Sub 'https://${PlatformApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api'

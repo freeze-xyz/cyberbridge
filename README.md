@@ -3,56 +3,49 @@ AI-powered modular cybersecurity and resilience platform for nontechnical Malays
 
 ## Run locally
 
-Use Python 3.14 from the repository root. The backend and tests use the standard library. The demo runs with synthetic data and the mock AI provider by default.
+Use Python 3.14. Run the following in PowerShell from the repository root. The server listens on loopback and serves both the website and the local API.
 
 ```powershell
-Set-Location backend
-$env:CB_AI_PROVIDER = 'mock'
-python -m unittest discover -s tests -v
-python -m cyberbridge.demo
+python --version
+Set-Location .\backend
+python -B -m cyberbridge.dev_server --port 8000
 ```
 
-From the repository root, open `frontend/index.html` in a browser or serve it with `python -m http.server 8000 --bind 127.0.0.1 --directory frontend`. The page is a development shell. The demo prints each module's `not_implemented` status and confirms the AI response was simulated.
+Open [the local CyberBridge website](http://127.0.0.1:8000). Choose **Sign in** or **Open your workspace** and select **Meranti Studio** or **Selat Trading**. These synthetic accounts have separate workspaces and require no passwords. Use made-up business information. The local session expires after eight hours or a server restart. Sign back in to restore the same workspace. Business data is stored in `.local/cyberbridge.sqlite3` from the repository root. To use a separate database, add `--db C:\path\to\sandbox.sqlite3` to the launch command.
 
-### Environment
+### Manual acceptance checklist
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `CB_AI_PROVIDER` | `mock` | Provider selection. `bedrock` requires a model identifier and a runtime client supplied in trusted code. |
-| `CB_BEDROCK_REGION` | `ap-southeast-5` | Region for the Bedrock Runtime client when the integration is wired. |
-| `CB_BEDROCK_MODEL_ID` | Unset | Approved model or inference profile supplied when Bedrock is selected. |
+1. Open Home, How it works and Services. Switch themes and try opening the workspace on a narrow screen.
+2. Sign in as **Meranti Studio** and complete the three onboarding steps. Select **Website** and enter `meranti.example` to see the adaptive website field. Email and cloud provider choices also create asset records.
+3. Open **Digital Assets**. Add a device, edit its name, add a second device, then remove the second device.
+4. In **Secure**, answer all five questions. Select **No** for MFA and **Not sure** for backups. Save and check **Latest findings**, **Open actions** and **Assessment coverage** on the dashboard.
+5. Open **Action Center**, set one action to **Done** and save. Reload the page and confirm that the status persists.
+6. Open **Verify**, **Recover**, **AI Assistant**, **Activity & incidents** and **Settings**. Verify and Recover workflows, AI and evidence intake are labelled in development.
+7. Sign out, sign in as **Selat Trading** and create a separate workspace. Check that its assets, findings and actions are independent of Meranti Studio's records.
+8. Stop the server with `Ctrl+C`, restart it with the same database, and sign in as **Meranti Studio**. Confirm the assessment, assets and saved action status are still there.
 
-`.env.example` lists the supported variables. The application reads process environment variables directly. The local demo requires mock mode and exits with a configuration error if Bedrock is selected.
+## Tests and AWS packaging
 
-## What Phase 1 includes
+From the repository root, run the following in PowerShell. The automated suite includes Phase 1 tests, workspace behaviors and DynamoDB adapter tests with an injected fake client.
 
-| Area | Implemented | Future integration |
-| --- | --- | --- |
-| Backend | Business profiles, asset registry, context assembly, linked records and in-memory persistence | Identity, persistent membership and DynamoDB repository |
-| Services | Versioned registry and runner with independent Secure, Verify and Recover entry points | Actual assessments, verification workflows and recovery guidance |
-| AI | Deterministic mock and injectable Bedrock Runtime Converse adapter, tested with a fake client | Approved regional routing, IAM, runtime SDK wiring and model integration testing |
-| Evidence | Business-scoped quarantine metadata and record references | File intake, content inspection, promotion, retention and deletion |
-| Transport | Payload v2 Lambda handler for `GET /health` and a SAM template | Authenticated application routes and frontend hosting |
-
-```text
-CyberBridge/
-├── backend/
-│   ├── cyberbridge/
-│   │   ├── core/       # Business scope, context, records, repository, module contracts
-│   │   ├── services/   # Secure, Verify and Recover entry points
-│   │   ├── ai/         # AI contract, mock and Bedrock Runtime adapter
-│   │   └── *.py        # Composition, configuration, HTTP entry point and local demo
-│   └── tests/          # Offline unit and contract tests
-├── frontend/           # Static development shell
-├── docs/               # Architecture decisions and integration requirements
-├── template.yaml       # SAM application template
-├── samconfig.toml      # Primary Region and stack name defaults
-├── .env.example
-└── AGENTS.md
+```powershell
+$env:PYTHONPATH = (Resolve-Path .\backend).Path
+python -B -X dev -W error -m unittest discover -s tests -v
 ```
 
-## AWS template
+The CI workflow runs the same suite, checks browser JavaScript syntax and verifies a test-free build for both Lambda packages. With AWS SAM CLI 1.174.1 available, perform the same infrastructure checks locally:
 
-`template.yaml` describes a health-only HTTP API and Lambda in the primary Region `ap-southeast-5`. The optional DynamoDB table stays disabled by default. The health function's role grants write access to its own log streams. To review the template locally when the SAM CLI is available, run `sam validate --lint --template-file template.yaml` from the repository root.
+```powershell
+$env:SAM_CLI_TELEMETRY = '0'
+sam validate --lint --template-file template.yaml --region ap-southeast-5
+sam build --no-cached --template-file template.yaml
+```
 
-See [Architecture and integration requirements](docs/architecture.md) for decisions, security boundaries and the proposed next implementation step. See [AGENTS.md](AGENTS.md) for repository contribution rules.
+## Dependencies and limits
+
+- The complete local app requires Python 3.14 and a modern browser. The frontend uses HTML, CSS and JavaScript without external assets or a build step. SQLite ships with Python.
+- The production Lambda adapter uses Boto3 from the Lambda runtime and an optional DynamoDB table in `ap-southeast-5`. The template leaves the authenticated API disabled until an approved issuer, audience, workspace scope and the table are configured. SAM and DynamoDB do not host the static website. Production browser sign-in and hosting remain integration work.
+- Phase 2 supports one business membership per identity, up to 100 live assets, 500 asset-registration receipts and 100 assessments per workspace. Each stored workspace snapshot also has a 280,000-byte cap. The first limit reached applies.
+- Evidence intake, website scanning, independent verification, recovery workflows and live AI requests are disabled. The Secure questionnaire uses local rules. It records assessments and resulting findings as self-reported.
+
+See [Phase 2 architecture](docs/platform.md) for contracts, security boundaries and production integration work. [Phase 1 decisions](docs/architecture.md) and [repository instructions](AGENTS.md) remain available.

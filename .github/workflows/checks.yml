@@ -1,0 +1,29 @@
+name: CyberBridge checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: backend
+      SAM_CLI_TELEMETRY: '0'
+      AWS_EC2_METADATA_DISABLED: 'true'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: python -B -X dev -W error -m unittest discover -s tests -v
+      - run: node --check frontend/app.js
+      - run: python -m pip install aws-sam-cli==1.174.1
+      - run: sam validate --lint --region ap-southeast-5 --template-file template.yaml
+      - run: sam build --no-cached --template-file template.yaml
+      - run: |
+          test -f .aws-sam/build/HealthFunction/cyberbridge/handler.py
+          test -f .aws-sam/build/PlatformFunction/cyberbridge/platform/lambda_api.py
+          test ! -d .aws-sam/build/HealthFunction/tests
+          test ! -d .aws-sam/build/PlatformFunction/tests

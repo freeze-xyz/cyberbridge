@@ -1,0 +1,113 @@
+"""Shared HTTP request limits, routing and sanitized error responses."""
+
+from dataclasses import dataclass
+import json
+import re
+
+from ..core.access import AccessDenied
+from ..core.models import AssetKind
+from ..services.questionnaire import ANSWERS, QUESTIONNAIRE_VERSION, QUESTIONS
+from .inputs import ONBOARDING_OPTIONS
+from .service import MissingRecord, Platform, present
+from .storage import Conflict, StoreUnavailable
+
+MAX_BODY = 32_768
+ASSET_PATH = re.compile(r"/api/assets/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
+ACTION_PATH = re.compile(r"/api/actions/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
+SECURITY_HEADERS = {
+    "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                               "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Response:
+    status: int
+    data: dict
+
+    def body(self) -> bytes:
+        return json.dumps(self.data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+class HTTPError(ValueError):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _unique_pairs(pairs: list) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return result
+
+
+def _reject_constant(value: str):
+    raise ValueError("Unsupported JSON number")
+
+
+def parse_body(body: bytes, content_type: str) -> dict:
+    if len(body) > MAX_BODY:
+        raise HTTPError(413, "Request is too large")
+    if content_type.split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPError(415, "Send a JSON request")
+    try:
+        data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+        if type(data) is not dict:
+            raise ValueError("Expected a JSON object")
+        return data
+    except (UnicodeError, ValueError, RecursionError):
+        raise HTTPError(400, "Send a valid JSON object with unique field names") from None
+
+
+def respond_error(error: Exception) -> Response:
+    if isinstance(error, HTTPError):
+        return Response(error.status, {"error": str(error)})
+    if isinstance(error, AccessDenied):
+        return Response(403, {"error": "Business access denied"})
+    if isinstance(error, MissingRecord):
+        return Response(404, {"error": str(error)})
+    if isinstance(error, Conflict):
+        return Response(409, {"error": str(error)})
+    if isinstance(error, StoreUnavailable):
+        return Response(503, {"error": "Business storage is temporarily unavailable"})
+    if isinstance(error, ValueError):
+        return Response(400, {"error": str(error)})
+    return Response(500, {"error": "The request could not be completed"})
+
+
+def dispatch(platform: Platform, actor: str | None, method: str, path: str, data: dict | None = None) -> Response:
+    if actor is None:
+        return Response(401, {"error": "Sign in to open a business workspace"})
+    try:
+        if (method, path) == ("GET", "/api/setup"):
+            return Response(200, {
+                "onboarding": ONBOARDING_OPTIONS, "asset_kinds": [kind.value for kind in AssetKind],
+                "questionnaire": {"version": QUESTIONNAIRE_VERSION, "answers": ANSWERS, "questions": [
+                    {"key": question.key, "title": question.title, "prompt": question.prompt} for question in QUESTIONS
+                ]},
+            })
+        if (method, path) == ("GET", "/api/workspace"):
+            workspace = platform.current(actor)
+        elif (method, path) == ("POST", "/api/onboarding"):
+            workspace = platform.onboard(actor, data)
+        elif (method, path) == ("POST", "/api/assets"):
+            workspace = platform.create_asset(actor, data)
+        elif (method, path) == ("POST", "/api/assessments"):
+            workspace = platform.assess(actor, data)
+        elif path_match := ASSET_PATH.fullmatch(path):
+            if method == "PUT":
+                workspace = platform.edit_asset(actor, path_match[1], data)
+            elif method == "DELETE":
+                workspace = platform.remove_asset(actor, path_match[1])
+            else:
+                return Response(405, {"error": "Method is unavailable"})
+        elif method == "PATCH" and (path_match := ACTION_PATH.fullmatch(path)):
+            workspace = platform.update_action(actor, path_match[1], data)
+        else:
+            return Response(404, {"error": "This feature is unavailable"})
+        return Response(200, {"workspace": present(workspace)})
+    except (HTTPError, ValueError, AccessDenied, MissingRecord, Conflict, StoreUnavailable) as error:
+        return respond_error(error)
