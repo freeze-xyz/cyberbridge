@@ -765,6 +765,105 @@ p {
   font-weight: 650;
 }
 
+.secure-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface);
+  margin-bottom: 1.2rem;
+  padding: .4rem;
+}
+
+.secure-nav a {
+  padding: .55rem .8rem;
+  min-height: 2.65rem;
+  border-radius: .5rem;
+  color: var(--muted);
+  font-weight: 650;
+  font-size: .92rem;
+}
+
+.secure-nav a:hover,
+.secure-nav a[aria-current] {
+  color: var(--accent);
+  background: var(--soft);
+}
+
+.secure-finding summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .6rem;
+  cursor: pointer;
+  font-size: 1.14rem;
+  font-weight: 700;
+}
+
+.secure-finding summary::after {
+  content: "+";
+  color: var(--accent);
+  margin-left: .3rem;
+}
+
+.secure-finding[open] summary::after {
+  content: "−";
+}
+
+.finding-content {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.finding-content h3 {
+  margin-bottom: .4rem;
+}
+
+.finding-content ul,
+.finding-content ol {
+  padding-left: 1.3rem;
+  margin: .4rem 0;
+}
+
+.secure-observation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .6rem;
+  padding: .85rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.secure-observation:last-child {
+  border-bottom: 0;
+}
+
+.secure-observation p {
+  margin-top: .2rem;
+}
+
+.secure-observation + .notice {
+  margin-top: .8rem;
+}
+
+.guide-box:empty {
+  display: none;
+}
+
+.guide-box {
+  background: var(--soft);
+  border-radius: .6rem;
+  padding: .8rem 1rem;
+}
+
+.question .question-asset {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .two-col {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));

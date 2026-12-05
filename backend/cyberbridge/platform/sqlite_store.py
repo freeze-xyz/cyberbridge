@@ -1,11 +1,19 @@
 """Offline transaction store for loopback development."""
 
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 
 from ..core.access import AccessDenied, BusinessScope
 from .storage import Conflict, Membership, Snapshot, StoreUnavailable, Workspace, encode_for_scope, read_workspace
+
+
+@dataclass(frozen=True, slots=True)
+class ImageWrite:
+    capture_id: str
+    content: bytes
+    expires: int
 
 
 class SQLiteStore:
@@ -22,6 +30,11 @@ class SQLiteStore:
                     active INTEGER NOT NULL CHECK (active IN (0, 1)),
                     FOREIGN KEY (business_id) REFERENCES workspaces(business_id)
                 );
+                CREATE TABLE IF NOT EXISTS evidence_images (
+                    business_id TEXT NOT NULL, capture_id TEXT NOT NULL, content BLOB NOT NULL, expires INTEGER NOT NULL,
+                    PRIMARY KEY (business_id, capture_id), FOREIGN KEY (business_id) REFERENCES workspaces(business_id)
+                );
+                CREATE INDEX IF NOT EXISTS evidence_expiration ON evidence_images(expires);
             """)
 
     @contextmanager
@@ -29,6 +42,7 @@ class SQLiteStore:
         try:
             with closing(sqlite3.connect(self.path, timeout=5)) as connection, connection:
                 connection.execute("PRAGMA foreign_keys = ON")
+                connection.execute("PRAGMA secure_delete = ON")
                 yield connection
         except sqlite3.Error:
             raise StoreUnavailable("Local storage is unavailable") from None
@@ -60,6 +74,10 @@ class SQLiteStore:
                 raise Conflict("A workspace already exists") from None
 
     def save(self, scope: BusinessScope, before: Snapshot, workspace: Workspace) -> None:
+        self.save_evidence(scope, before, workspace)
+
+    def save_evidence(self, scope: BusinessScope, before: Snapshot, workspace: Workspace,
+                      *, image: ImageWrite | None = None, delete: str | None = None) -> None:
         data = encode_for_scope(scope, workspace)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -74,6 +92,24 @@ class SQLiteStore:
             """, (data, scope.business_id, before.revision))
             if saved.rowcount != 1:
                 raise Conflict("The workspace was updated concurrently")
+            if image:
+                connection.execute("INSERT INTO evidence_images VALUES (?, ?, ?, ?)",
+                                   (scope.business_id, image.capture_id, image.content, image.expires))
+            if delete:
+                connection.execute("DELETE FROM evidence_images WHERE business_id = ? AND capture_id = ?",
+                                   (scope.business_id, delete))
+
+    def evidence_image(self, scope: BusinessScope, capture_id: str, now: int) -> bytes | None:
+        with self._connection() as connection:
+            row = connection.execute("""
+                SELECT e.content FROM evidence_images e JOIN memberships m ON m.business_id = e.business_id
+                WHERE e.business_id = ? AND m.actor_id = ? AND m.active = 1 AND e.capture_id = ? AND e.expires > ?
+            """, (scope.business_id, scope.actor_id, capture_id, now)).fetchone()
+        return row[0] if row else None
+
+    def purge_evidence(self, now: int) -> None:
+        with self._connection() as connection:
+            connection.execute("DELETE FROM evidence_images WHERE expires <= ?", (now,))
 
     def revoke(self, actor_id: str) -> None:
         """Local administrative operation, without an HTTP route."""

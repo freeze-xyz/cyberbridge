@@ -50,6 +50,7 @@ class Workspace:
     actions: tuple[Action, ...] = ()
     assessments: tuple[Assessment, ...] = ()
     asset_receipts: dict[str, str] = field(default_factory=dict, repr=False)
+    secure: dict = field(default_factory=dict)
 
     def business_repository(self, scope: BusinessScope) -> InMemoryBusinessRepository:
         repository = InMemoryBusinessRepository((self.profile,))
@@ -74,7 +75,7 @@ def workspace_json(workspace: Workspace) -> str:
     payload = json.dumps({"schema": 1, **asdict(workspace)}, ensure_ascii=False, separators=(",", ":"),
                          default=encode_datetime)
     if len(payload.encode("utf-8")) > MAX_WORKSPACE_BYTES:
-        raise ValueError("This workspace has reached its Phase 2 storage limit")
+        raise ValueError("This workspace has reached its storage limit")
     return payload
 
 
@@ -108,6 +109,7 @@ def read_workspace(payload: str, business_id: str) -> Workspace:
                           for value in data.get("actions", [])),
             assessments=tuple(Assessment(**value) for value in data.get("assessments", [])),
             asset_receipts=data.get("asset_receipts", {}),
+            secure=data.get("secure", {}),
         )
         if any(record.business_id != business_id for name in RECORD_FIELDS.values()
                for record in getattr(workspace, name)):

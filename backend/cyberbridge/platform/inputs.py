@@ -95,13 +95,14 @@ def onboarding(data: object, business_id: str) -> tuple[BusinessProfile, dict, t
 
 
 def asset(data: object, business_id: str, record_id: str) -> DigitalAsset:
-    data = fields(data, {"label", "kind"}, {"locator"})
+    data = fields(data, {"label", "kind"}, {"locator", "importance"})
     identifier(record_id, "asset ID")
     kind = AssetKind(choice(data["kind"], tuple(item.value for item in AssetKind), "asset type"))
     locator = website(data.get("locator"))
     if locator and kind not in (AssetKind.DOMAIN, AssetKind.WEBSITE):
         raise ValueError("A hostname applies only to domains and websites")
-    return DigitalAsset(business_id, record_id, data["label"], kind, locator)
+    importance = choice(data.get("importance", "standard"), ("standard", "essential"), "asset importance")
+    return DigitalAsset(business_id, record_id, data["label"], kind, locator, importance)
 
 
 def assessment(data: object) -> tuple[str, dict[str, str]]:

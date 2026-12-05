@@ -7,6 +7,8 @@ import re
 from ..core.access import AccessDenied
 from ..core.models import AssetKind
 from ..services.questionnaire import ANSWERS, QUESTIONNAIRE_VERSION, QUESTIONS
+from ..services.captures import ImageBusy, ImageUnavailable
+from ..services.website_lab import LabBusy, LabUnavailable
 from .inputs import ONBOARDING_OPTIONS
 from .service import MissingRecord, Platform, present
 from .storage import Conflict, StoreUnavailable
@@ -14,6 +16,8 @@ from .storage import Conflict, StoreUnavailable
 MAX_BODY = 32_768
 ASSET_PATH = re.compile(r"/api/assets/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
 ACTION_PATH = re.compile(r"/api/actions/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
+FINDING_PATH = re.compile(r"/api/secure/findings/([a-z0-9][a-z0-9_-]{0,63})", re.ASCII)
+CAPTURE_PATH = re.compile(r"/api/secure/evidence/(image-[0-9a-f]{32})", re.ASCII)
 SECURITY_HEADERS = {
     "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
     "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()",
@@ -25,9 +29,11 @@ SECURITY_HEADERS = {
 @dataclass(frozen=True, slots=True)
 class Response:
     status: int
-    data: dict
+    data: dict | bytes
 
     def body(self) -> bytes:
+        if isinstance(self.data, bytes):
+            return self.data
         return json.dumps(self.data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -48,8 +54,8 @@ def _reject_constant(value: str):
     raise ValueError("Unsupported JSON number")
 
 
-def parse_body(body: bytes, content_type: str) -> dict:
-    if len(body) > MAX_BODY:
+def parse_body(body: bytes, content_type: str, limit: int = MAX_BODY) -> dict:
+    if len(body) > limit:
         raise HTTPError(413, "Request is too large")
     if content_type.split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPError(415, "Send a JSON request")
@@ -73,6 +79,10 @@ def respond_error(error: Exception) -> Response:
         return Response(409, {"error": str(error)})
     if isinstance(error, StoreUnavailable):
         return Response(503, {"error": "Business storage is temporarily unavailable"})
+    if isinstance(error, (LabBusy, ImageBusy)):
+        return Response(429, {"error": str(error)})
+    if isinstance(error, (LabUnavailable, ImageUnavailable)):
+        return Response(503, {"error": str(error)})
     if isinstance(error, ValueError):
         return Response(400, {"error": str(error)})
     return Response(500, {"error": "The request could not be completed"})
@@ -82,6 +92,8 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
     if actor is None:
         return Response(401, {"error": "Sign in to open a business workspace"})
     try:
+        if path == "/api/secure" or path.startswith("/api/secure/"):
+            return _secure(platform, actor, method, path, data)
         if (method, path) == ("GET", "/api/setup"):
             return Response(200, {
                 "onboarding": ONBOARDING_OPTIONS, "asset_kinds": [kind.value for kind in AssetKind],
@@ -109,5 +121,30 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
         else:
             return Response(404, {"error": "This feature is unavailable"})
         return Response(200, {"workspace": present(workspace)})
-    except (HTTPError, ValueError, AccessDenied, MissingRecord, Conflict, StoreUnavailable) as error:
+    except (HTTPError, ValueError, AccessDenied, MissingRecord, Conflict, StoreUnavailable,
+            LabBusy, LabUnavailable, ImageBusy, ImageUnavailable) as error:
         return respond_error(error)
+
+
+def _secure(platform: Platform, actor: str, method: str, path: str, data: dict | None) -> Response:
+    secure = platform.secure
+    match method, path:
+        case "GET", "/api/secure":
+            workspace = platform.current(actor)
+            if workspace is None:
+                raise MissingRecord("Finish business onboarding first")
+        case "POST", "/api/secure/assessments":
+            workspace = secure.assess(actor, data)
+        case "POST", "/api/secure/website":
+            workspace = secure.check_website(actor, data)
+        case "POST", "/api/secure/evidence":
+            workspace = secure.add_capture(actor, data)
+        case "PATCH", _ if found := FINDING_PATH.fullmatch(path):
+            workspace = secure.change_state(actor, found[1], data)
+        case "GET", _ if found := CAPTURE_PATH.fullmatch(path):
+            return Response(200, secure.download_capture(actor, found[1]))
+        case "DELETE", _ if found := CAPTURE_PATH.fullmatch(path):
+            workspace = secure.delete_capture(actor, found[1])
+        case _:
+            return Response(404, {"error": "This feature is unavailable"})
+    return Response(200, {"workspace": present(workspace), "secure": secure.view(workspace)})

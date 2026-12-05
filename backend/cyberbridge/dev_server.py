@@ -7,12 +7,15 @@ import os
 from pathlib import Path
 import secrets
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 
 from .platform.http import HTTPError, MAX_BODY, SECURITY_HEADERS, Response, dispatch, parse_body, respond_error
 from .platform.inputs import fields
 from .platform.service import Platform
 from .platform.sqlite_store import SQLiteStore
+from .platform.storage import StoreUnavailable
+from .services.captures import MAX_CAPTURE_BODY
+from .services.website_lab import WebsiteLab
 
 ROOT = Path(__file__).resolve().parents[2]
 DEMO_ACCOUNTS = {"meranti": "Meranti Studio", "selat": "Selat Trading"}
@@ -53,7 +56,10 @@ class DevSessions:
 def create_server(port: int, database: Path) -> ThreadingHTTPServer:
     if os.environ.get("AWS_LAMBDA_FUNCTION_NAME") or os.environ.get("AWS_EXECUTION_ENV", "").startswith("AWS_Lambda"):
         raise RuntimeError("The loopback development server cannot run in Lambda")
-    platform = Platform(SQLiteStore(database))
+    store = SQLiteStore(database)
+    store.purge_evidence(int(time()))
+    lab = WebsiteLab()
+    platform = Platform(store, image_store=store, website_lab=lab)
     sessions = DevSessions()
 
     class Handler(BaseHTTPRequestHandler):
@@ -64,7 +70,8 @@ def create_server(port: int, database: Path) -> ThreadingHTTPServer:
         def log_message(self, format, *args):
             return
 
-        def _send(self, status: int, data: bytes, media_type: str, cookie: str | None = None) -> None:
+        def _send(self, status: int, data: bytes, media_type: str, cookie: str | None = None,
+                  attachment: str | None = None) -> None:
             self.send_response(status)
             for name, value in SECURITY_HEADERS.items():
                 self.send_header(name, value)
@@ -72,12 +79,17 @@ def create_server(port: int, database: Path) -> ThreadingHTTPServer:
             self.send_header("Content-Length", str(len(data)))
             if cookie:
                 self.send_header("Set-Cookie", cookie)
+            if attachment:
+                self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(data)
 
         def _json(self, response: Response, cookie: str | None = None) -> None:
-            self._send(response.status, response.body(), "application/json; charset=utf-8", cookie)
+            if isinstance(response.data, bytes):
+                self._send(response.status, response.body(), "image/png", attachment="cyberbridge-evidence.png")
+            else:
+                self._send(response.status, response.body(), "application/json; charset=utf-8", cookie)
 
         def _token(self) -> str:
             try:
@@ -87,13 +99,14 @@ def create_server(port: int, database: Path) -> ThreadingHTTPServer:
                 return ""
 
         def _body(self) -> dict:
+            limit = MAX_CAPTURE_BODY if self.path == "/api/secure/evidence" and self.command == "POST" else MAX_BODY
             lengths = self.headers.get_all("Content-Length", [])
             if self.headers.get("Transfer-Encoding") or len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
                 raise HTTPError(400, "A single valid request length is required")
-            if len(lengths[0]) > 5 or int(lengths[0]) > MAX_BODY:
+            if len(lengths[0]) > len(str(limit)) or int(lengths[0]) > limit:
                 raise HTTPError(413, "Request is too large")
             body = self.rfile.read(int(lengths[0]))
-            return parse_body(body, self.headers.get("Content-Type", ""))
+            return parse_body(body, self.headers.get("Content-Type", ""), limit)
 
         def handle_error_response(self, status: int, message: str, explain: str | None = None):
             self._json(Response(status, {"error": "Invalid HTTP request"}))
@@ -114,6 +127,9 @@ def create_server(port: int, database: Path) -> ThreadingHTTPServer:
                 actor = sessions.actor(token)
                 if (self.command, self.path) == ("GET", "/api/session"):
                     self._json(Response(200, {"authenticated": actor is not None, "development": True, "accounts": DEMO_ACCOUNTS}))
+                    return
+                if actor is None and self.path.startswith("/api/secure/"):
+                    self._json(dispatch(platform, actor, self.command, self.path))
                     return
                 data = None
                 if self.command in ("POST", "PUT", "PATCH", "DELETE"):
@@ -143,6 +159,20 @@ def create_server(port: int, database: Path) -> ThreadingHTTPServer:
         do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
     class LocalServer(ThreadingHTTPServer):
+        next_purge = monotonic() + 60
+
+        def service_actions(self):
+            if monotonic() >= self.next_purge:
+                self.next_purge = monotonic() + 60
+                try:
+                    store.purge_evidence(int(time()))
+                except StoreUnavailable:
+                    pass
+
+        def server_close(self):
+            super().server_close()
+            lab.__exit__(None, None, None)
+
         def handle_error(self, request, client_address):
             return
 

@@ -71,6 +71,7 @@ class DigitalAsset(OwnedRecord):
     label: str
     kind: AssetKind
     locator: str | None = None
+    importance: str = "standard"
 
     def __post_init__(self) -> None:
         OwnedRecord.__post_init__(self)
@@ -78,11 +79,13 @@ class DigitalAsset(OwnedRecord):
         enum_value(self.kind, AssetKind, "kind")
         if self.locator is not None:
             text(self.locator, "locator", 253)
+        if self.importance not in ("standard", "essential"):
+            raise ValueError("Select standard or essential asset importance")
 
 
 @dataclass(frozen=True, slots=True)
 class Evidence(OwnedRecord):
-    """Quarantined metadata. Intake of file bytes is a future integration."""
+    """Business-owned evidence metadata, with image bytes in a separate store."""
 
     label: str
     collected_by: str

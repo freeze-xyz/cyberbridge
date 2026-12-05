@@ -26,11 +26,14 @@ class BusinessConflict(Conflict):
 
 
 class Platform:
-    def __init__(self, store: WorkspaceStore) -> None:
+    def __init__(self, store: WorkspaceStore, *, image_store=None, website_lab=None) -> None:
+        from .secure_service import SecureWorkspace
+
         self.store = store
         self.repository = PersistentBusinessRepository(store)
         self.access = BusinessAccess(self.repository)
         self.registry = build_registry()
+        self.secure = SecureWorkspace(self, image_store, website_lab)
 
     def scope(self, actor_id: str) -> BusinessScope | None:
         identifier(actor_id, "actor ID")
@@ -56,7 +59,7 @@ class Platform:
             return current
         raise Conflict("A business profile already exists")
 
-    def _change(self, actor_id: str, operation: Callable[[BusinessScope, Workspace], Workspace]) -> Workspace:
+    def _change(self, actor_id: str, operation: Callable[[BusinessScope, Workspace], Workspace], *, save=None) -> Workspace:
         scope = self.scope(actor_id)
         if scope is None:
             raise MissingRecord("Finish business onboarding first")
@@ -65,7 +68,7 @@ class Platform:
                 before = self.store.load(scope)
                 changed = operation(scope, before.workspace)
                 if changed is not before.workspace:
-                    self.store.save(scope, before, changed)
+                    (save or self.store.save)(scope, before, changed)
                 return changed
             except BusinessConflict:
                 raise
@@ -74,13 +77,16 @@ class Platform:
         raise Conflict("The workspace is busy. Try the same request again.")
 
     def create_asset(self, actor_id: str, data: object) -> Workspace:
-        data = inputs.fields(data, {"request_id", "label", "kind"}, {"locator"})
+        data = inputs.fields(data, {"request_id", "label", "kind"}, {"locator", "importance"})
         asset_id = f"asset-{inputs.operation_id(data['request_id'])}"
         asset_fields = {key: value for key, value in data.items() if key != "request_id"}
 
         def add(scope: BusinessScope, workspace: Workspace) -> Workspace:
             record = inputs.asset(asset_fields, scope.business_id, asset_id)
-            fingerprint = hashlib.sha256(json.dumps([record.label, record.kind, record.locator]).encode()).hexdigest()
+            receipt_values = [record.label, record.kind, record.locator]
+            if record.importance != "standard":
+                receipt_values.append(record.importance)
+            fingerprint = hashlib.sha256(json.dumps(receipt_values).encode()).hexdigest()
             receipt = workspace.asset_receipts.get(asset_id)
             if receipt is not None:
                 if receipt != fingerprint:
@@ -163,6 +169,9 @@ class Platform:
                 raise MissingRecord("Action is unavailable")
             if current.status is status:
                 return workspace
+            secure_update = self.secure.action_changed(workspace, current, status)
+            if secure_update is not None:
+                return secure_update
             actions = tuple(replace(action, status=status) if action is current else action for action in workspace.actions)
             return replace(workspace, actions=actions)
 
@@ -175,13 +184,22 @@ def present(workspace: Workspace | None) -> dict | None:
     result = json.loads(workspace_json(workspace))
     for internal in ("schema", "asset_receipts", "evidence"):
         result.pop(internal)
+    result.pop("secure")
+    result["finding_statuses"] = {item["finding_id"]: item["status"] for item in workspace.secure.get("issues", {}).values()}
     latest = workspace.assessments[-1] if workspace.assessments else None
     previous = workspace.assessments[-2] if len(workspace.assessments) > 1 else None
     result["coverage"] = {"answered": len(latest.answers) if latest else 0, "total": len(QUESTIONS)}
+    if latest and latest.questionnaire_version > 1:
+        values = tuple(latest.answers.values())
+        result["coverage"] = {"answered": sum(item in ("yes", "no") for item in values), "total": len(values),
+                              "unknown": values.count("unsure"), "not_applicable": values.count("not_applicable")}
     result["improvements"] = {
         "self_reported": [question.title for question in QUESTIONS if latest and previous
                           and latest.answers.get(question.key) == "yes"
                           and previous.answers.get(question.key) in ("no", "unsure")],
         "verified": [],
     }
+    if latest and latest.questionnaire_version > 1:
+        result["improvements"]["self_reported"] = [item["title"] for item in workspace.secure.get("issues", {}).values()
+                                                    if item["status"] == "user_reported_resolved"]
     return result

@@ -1,5 +1,7 @@
 # Phase 2 architecture
 
+This document records Phase 2. [Phase 3 Secure architecture](secure.md) describes the adaptive questionnaire, development-only website demonstration and screenshot intake added later.
+
 ## Application flow
 
 The static frontend serves public product information and an authenticated workspace. It calls the same JSON service from the loopback development server that a future production browser client can call through API Gateway. The frontend uses text escaping for stored values, same-origin requests and a Content Security Policy. Its only browser-local preference is the theme. The development session uses an opaque, HttpOnly, SameSite cookie and is valid for up to eight hours within one server process.

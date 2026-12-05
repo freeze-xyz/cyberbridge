@@ -6,6 +6,7 @@ from ..core.context import BusinessContext
 from ..core.models import Finding, Provenance, Severity
 from ..core.modules import ModuleDescriptor, ModuleResult, ModuleStatus, Parameter
 from ..core.validation import identifier
+from . import adaptive
 from .questionnaire import ANSWERS, QUESTIONS
 
 
@@ -15,6 +16,8 @@ class SecureModule:
     def run(self, context: BusinessContext, parameters: Mapping[str, Parameter]) -> ModuleResult:
         if not parameters:
             return ModuleResult(ModuleStatus.NOT_IMPLEMENTED)
+        if parameters.get("assessment_mode") == "adaptive":
+            return adaptive.run(context, parameters)
         expected = {"assessment_id", *(question.key for question in QUESTIONS)}
         if set(parameters) != expected or any(parameters[question.key] not in ANSWERS for question in QUESTIONS):
             raise ValueError("Answer all five assessment topics")

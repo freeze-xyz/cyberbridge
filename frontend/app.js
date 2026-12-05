@@ -1,8 +1,8 @@
 "use strict";
 
 const app = document.querySelector("#app");
-const state = {session: null, workspace: null, setup: null, step: 0, onboarding: {}, asset: null, menu: false,
-  notice: "", failure: "", assessmentId: null};
+const state = {session: null, workspace: null, setup: null, secure: null, step: 0, onboarding: {}, asset: null, menu: false,
+  notice: "", failure: "", assessmentId: null, websiteId: null, captureId: null};
 const drawings = {
   shield:'<path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
   grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
@@ -25,7 +25,11 @@ const labels = {website:"Website", domain:"Domain", cloud_account:"Cloud account
   device:"Device", application:"Application", other:"Other", self_reported:"Self-reported", observed:"Observed",
   inferred:"Inferred", independently_verified:"Independently verified", open:"To do", in_progress:"In progress",
   done:"Done", yes:"Yes", no:"No", unsure:"Not sure", informational:"Informational", critical:"Critical",
-  high:"High", medium:"Medium", low:"Low", contained:"Contained", closed:"Closed"};
+  high:"High", medium:"Medium", low:"Low", contained:"Contained", closed:"Closed",
+  not_applicable:"Not applicable", standard:"Standard", essential:"Essential", attention:"Review",
+  unknown:"Unknown", verified_resolved:"Verified resolved", reopened:"Reopened",
+  user_reported_resolved:"User-reported resolved", reassessment_required:"Reassessment required",
+  retained:"Retained", deleted:"Deleted", expired:"Expired"};
 const severityRank = {critical:0, high:1, medium:2, low:3, informational:4};
 const groups = [
   ["Workspace", [["dashboard","Dashboard","grid"],["assets","Digital Assets","assets"],["actions","Action Center","actions"],
@@ -35,7 +39,7 @@ const groups = [
   ["", [["settings","Settings","settings"]]],
 ];
 const services = [
-  ["secure", "Secure", "Understand your current practices", "Answer five questions about the accounts, files and customer information your team relies on.", "Self-assessment available", "shield"],
+  ["secure", "Secure", "Understand your current practices", "Review the accounts, software and customer information your team relies on. Get practical follow-up actions.", "Assessment available", "shield"],
   ["verify", "Verify", "Check before you trust", "Email, invoice and screenshot review will help you decide what to trust before you act.", "In development", "verify"],
   ["recover", "Recover", "Respond and get back on track", "Guided incident response and evidence-based reassessment will help your team plan what to do after an incident.", "In development", "recover"],
 ];
@@ -85,14 +89,15 @@ async function request(url, method = "GET", data) {
 }
 
 function clearWorkspace(session) {
-  Object.assign(state,{session,workspace:null,setup:null,step:0,onboarding:{},asset:null,
-    assessmentId:null,menu:false,failure:"",notice:""});
+  Object.assign(state,{session,workspace:null,setup:null,secure:null,step:0,onboarding:{},asset:null,
+    assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
 }
 
 async function loadWorkspace() {
   const [workspace, setup] = await Promise.all([request("/api/workspace"), request("/api/setup")]);
   state.workspace = workspace.workspace;
   state.setup = setup;
+  if (state.workspace) state.secure = (await request("/api/secure")).secure;
 }
 
 function navigate(route) {
@@ -130,7 +135,7 @@ function publicPage(route) {
   if (route === "how") return `<section class="wrap public-section public-detail stack"><span class="eyebrow">How it works</span>
     <h1>A clear path from questions to actions</h1><p class="muted">CyberBridge starts with what your business uses and what your team already does.</p>
     <ol><li><strong>Set up your business.</strong> Add the platforms and digital assets your team relies on.</li>
-    <li><strong>Answer five questions.</strong> Review sign-ins, backups, staff access and customer information.</li>
+    <li><strong>Answer questions about your business.</strong> Review sign-ins, backups, staff access and the systems you registered.</li>
     <li><strong>Work through your actions.</strong> Record what you’ve done and run the self-assessment again when your practices change.</li></ol>
     <p class="notice">The self-assessment uses your answers. Independent verification will require supporting evidence and a separate review.</p>
     <div>${link(start,"Open your workspace")}</div></section>`;
@@ -162,7 +167,7 @@ function appShell(route, content) {
     <div class="workspace-label">${tile("building")}<strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div>
     <nav class="sidebar-nav" aria-label="Workspace">${groups.map(([heading, entries]) =>
     `${heading ? `<span class="nav-caption">${heading}</span>` : ""}${entries.map(([href,label,graphic]) =>
-      `<a href="#${href}"${current(route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
+      `<a href="#${href}"${current(route.startsWith("secure-") ? "secure" : route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
     <div class="sidebar-footer"><a href="#home" class="button secondary compact">Website home</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
@@ -189,17 +194,21 @@ function metric(title, count, detail, graphic) {
 
 function orderedActions(data) {
   const priorities = new Map(data.findings.map(finding => [finding.record_id,severityRank[finding.severity]]));
+  const order = new Map(state.secure?.action_order.map((id,index) => [id,index]) || []);
   return [...data.actions].sort((first,second) => (Number(first.status === "done") - Number(second.status === "done")) ||
+    (order.get(first.record_id) ?? 100) - (order.get(second.record_id) ?? 100) ||
     (priorities.get(first.finding_id) ?? 5) - (priorities.get(second.finding_id) ?? 5));
 }
 
 function dashboard() {
   const data = state.workspace;
   const latest = data.assessments.at(-1);
-  const findings = latest ? data.findings.filter(finding => finding.source_ref === latest.assessment_id)
+  const findings = latest ? data.findings.filter(finding => latest.questionnaire_version === 2
+    ? data.finding_statuses[finding.record_id] && data.finding_statuses[finding.record_id] !== "user_reported_resolved"
+    : finding.source_ref === latest.assessment_id)
     .sort((first,second) => severityRank[first.severity] - severityRank[second.severity]) : [];
   const actions = orderedActions(data).filter(action => action.status !== "done");
-  const next = !latest ? ["Start with the self-assessment", "Answer five questions to identify practical follow-up actions.", "secure", "Start assessment"]
+  const next = !latest ? ["Start with the self-assessment", "Answer questions about your business and registered assets to identify practical follow-up actions.", "secure", "Start assessment"]
     : actions.length ? ["Review your recommended actions", "Prioritize open tasks and track what your team completes.", "actions", "Open Action Center"]
     : ["Reassess when your practices change", "Use a fresh set of answers to keep the workspace up to date.", "secure", "Reassess practices"];
   return `${intro(data.profile.display_name, `${data.profile.sector} · ${data.onboarding.size || "Business workspace"}`, "Security dashboard")}
@@ -207,11 +216,13 @@ function dashboard() {
     <div class="stack"><div class="cards" aria-label="Workspace summary">
     ${metric("Registered assets",data.assets.length,"In your asset registry","assets")}
     ${metric("Open actions",actions.length,"To do or in progress","actions")}
-    ${metric("Assessment coverage",`${data.coverage.answered}/${data.coverage.total}`,"Topics answered","shield")}</div>
+    ${metric("Assessment coverage",`${data.coverage.answered}/${data.coverage.total}`,
+    data.coverage.unknown === undefined ? "Topics answered" : `${data.coverage.unknown} unknown · ${data.coverage.not_applicable} not applicable`,"shield")}</div>
     <div class="dash-grid">
-    ${panel("Latest findings", findings.length ? findings.map(finding => record(finding.summary,"From your latest questionnaire",
+    ${panel("Latest findings", findings.length ? findings.map(finding => record(finding.summary,
+      labels[data.finding_statuses[finding.record_id]] || "From your latest questionnaire",
       tag(labels[finding.severity] || finding.severity) + tag(labels[finding.provenance] || finding.provenance))).join("") :
-      empty(latest ? "Your latest answers did not identify a gap in these five topics." : "No assessment findings yet."),"secure","Open Secure")}
+      empty(latest ? "No open findings from the topics you reviewed." : "No assessment findings yet."),"secure-findings","View findings")}
     ${panel("Outstanding actions",actions.length ? actions.slice(0,4).map(action => record(action.title,"",tag(labels[action.status]))).join("") :
       empty("You have no outstanding actions."),"actions","View actions")}
     ${panel("Registered digital assets",data.assets.length ? data.assets.slice(0,4).map(asset => record(asset.label,
@@ -234,11 +245,15 @@ function recentActivity(limit) {
 
 function history() {
   const data = state.workspace;
+  const titles = new Map(state.secure.questionnaire.questions.map(item => [item.key,item.title]));
+  for (const issue of state.secure.issues) titles.set(issue.key,issue.title);
   const assessments = [...data.assessments].reverse().map(item => {
     const findings = data.findings.filter(finding => finding.source_ref === item.assessment_id);
+    const rows = item.questionnaire_version === 2 ? Object.entries(item.answers).map(([key,answer]) =>
+      record(titles.get(key) || key.replaceAll("_"," "),"Questionnaire response",tag(labels[answer]))).join("") :
+      findings.map(finding => record(finding.summary,"",tag(labels[finding.provenance]))).join("");
     return `<details class="history-item"><summary>Secure self-assessment · ${formatDate(item.recorded_at)}</summary>
-      ${findings.length ? findings.map(finding => record(finding.summary,"",tag(labels[finding.provenance]))).join("") :
-        empty("Your answers did not identify a gap in these topics.")}</details>`;
+      ${rows || empty("Your answers did not identify a gap in these topics.")}</details>`;
   }).join("");
   return `${intro("Activity and incident history","Review your completed assessments and recorded incidents.")}
     <div class="stack">${panel("Assessment history",assessments || empty("No assessments completed yet."))}
@@ -284,12 +299,13 @@ function assets() {
   const editor = selected ? `<form class="card stack asset-form" id="asset-form"><h2>${selected.record_id ? "Edit asset" : "Add an asset"}</h2>
     <div class="form-grid"><label class="field">Asset name<input type="text" required name="label" maxlength="120" value="${esc(selected.label)}" placeholder="e.g. Stockroom tablet"></label>
     ${select("kind",state.setup.asset_kinds,selected.kind,"Asset type")}
+    ${select("importance",["standard","essential"],selected.importance || "standard","Importance to your business")}
     <label class="field full${["website","domain"].includes(selected.kind) ? "" : " hidden"}" data-asset-locator>Website hostname
       <input type="text" name="locator" maxlength="261" value="${esc(selected.locator)}" placeholder="example.my"><small>Optional. Use just the hostname.</small></label></div>
     ${errorBox()}<div class="form-footer"><button type="button" class="button secondary" data-event="cancel-asset">Cancel</button>
     <button type="submit" class="button">Save asset</button></div></form>` : "";
   const rows = all.map(asset => `<div class="record" data-asset="${esc(asset.record_id)}"><div><div class="record-title">${esc(asset.label)}</div>
-    <p>${esc([labels[asset.kind],asset.locator].filter(Boolean).join(" · "))}</p></div><div class="inline record-actions">
+    <p>${esc([labels[asset.kind],asset.locator,asset.importance === "essential" ? "Essential" : null].filter(Boolean).join(" · "))}</p></div><div class="inline record-actions">
     <button class="button secondary compact" data-event="edit-asset" data-value="${esc(asset.record_id)}" aria-label="Edit ${esc(asset.label)}">Edit</button>
     <button class="button danger compact" data-event="remove-asset" data-value="${esc(asset.record_id)}" aria-label="Remove ${esc(asset.label)}">Remove</button></div></div>`).join("");
   return `${intro("Digital Assets", "Keep a record of the devices, websites and online services your business relies on.")}
@@ -297,17 +313,124 @@ function assets() {
     ${panel("Asset registry",rows || empty("No assets registered yet. Add a website, device or online service to get started."))}</div>`;
 }
 
+function secureNavigation(route) {
+  const tabs = [["secure","Assessment"],["secure-findings","Findings"],["secure-website","Website check"],
+    ["secure-evidence","Screenshot evidence"],["secure-history","Improvement history"]];
+  return `<nav class="secure-nav" aria-label="Secure workspace">${tabs.map(([url,title]) =>
+    `<a href="#${url}"${current(route,url)}>${title}</a>`).join("")}</nav>`;
+}
+
 function secure() {
-  const latest = state.workspace.assessments.at(-1);
-  const questions = state.setup.questionnaire;
-  return `${intro("Secure", "Review five day-to-day security practices and get suggested next steps.")}
-    <div class="form-page stack"><p class="notice">Results reflect your answers and are labelled self-reported. Website scanning is in development.</p>
+  if (!state.secure) return '<p class="notice">Loading your Secure workspace…</p>';
+  const route = path();
+  const pages = {secure:secureAssessment,"secure-findings":secureFindings,"secure-website":secureWebsite,
+    "secure-evidence":secureEvidence,"secure-history":secureHistory};
+  return `${intro("Secure", "Review business practices, act on findings and record what changes.")}
+    ${secureNavigation(route)}${pages[route]()}`;
+}
+
+function secureAssessment() {
+  const {latest,questionnaire} = state.secure;
+  return `<div class="form-page stack"><p class="notice">Your answers are self-reported. A “Not sure” answer stays unknown. Website and cloud topics depend on your profile and registered assets.</p>
     <form id="assessment" class="card stack"><h2>Business security self-assessment</h2>
-    ${latest ? `<p class="muted small">Last completed ${formatDate(latest.recorded_at)}. Answer again to record any changes.</p>` : ""}
-    ${questions.questions.map(question => `<fieldset class="question"><legend>${esc(question.title)}</legend><p>${esc(question.prompt)}</p>
-    <div class="check-grid">${questions.answers.map(answer => `<label class="choice"><input type="radio" required name="${esc(question.key)}" value="${answer}">${labels[answer]}</label>`).join("")}</div></fieldset>`).join("")}
-    ${errorBox()}<div class="form-footer"><button class="button" type="submit">Save assessment</button></div></form>
-    ${panel("Website security assessment",empty("In development. Website hosts are stored for your records. No scans are run."))}</div>`;
+    ${latest ? `<p class="muted small">Last completed ${formatDate(latest.recorded_at)}. Answer again to record changes.</p>` : ""}
+    ${questionnaire.questions.map(question => `<fieldset class="question"><legend>${esc(question.title)}</legend><p>${esc(question.prompt)}</p>
+    ${question.asset ? `<p class="question-asset">Relevant asset: ${esc(question.asset)}</p>` : ""}
+    <div class="check-grid">${questionnaire.answers.map(answer => `<label class="choice"><input type="radio" required name="${esc(question.key)}" value="${answer}">${labels[answer]}</label>`).join("")}</div></fieldset>`).join("")}
+    ${errorBox()}<div class="form-footer"><button class="button" type="submit">Save assessment</button></div></form></div>`;
+}
+
+function officialLinks(references) {
+  const vendors = ["https://knowledge.workspace.google.com/admin/", "https://learn.microsoft.com/en-us/"];
+  return references.filter(item => vendors.some(prefix => item.url.startsWith(prefix))).map(item =>
+    `<a target="_blank" rel="noopener noreferrer" href="${esc(item.url)}">${esc(item.label)}</a>`).join(" · ");
+}
+
+function secureFindings() {
+  const secure = state.secure;
+  const items = [...secure.issues].sort((a,b) => severityRank[a.priority] - severityRank[b.priority]);
+  return `<div class="stack"><p class="notice">Review the evidence and uncertainty before changing a setting. Marking a finding fixed records your report and does not independently verify it.</p>
+    ${items.length ? items.map((item,index) => `<details class="card secure-finding"${index === 0 ? " open" : ""}>
+    <summary><span>${esc(item.title)}</span><span class="inline">${tag(labels[item.priority])}${tag(labels[item.status] || item.status)}</span></summary>
+    <div class="stack finding-content"><div class="two-col"><div><h3>What was reported</h3><p>${esc(item.observed)}</p></div>
+    <div><h3>Why it matters</h3><p>${esc(item.why)}</p></div></div>
+    <dl class="details-list"><dt>Affected asset</dt><dd>${esc(item.asset_label || "Business-wide")}</dd>
+    <dt>Provenance</dt><dd>Self-reported</dd><dt>Latest response</dt><dd>${esc(labels[item.last_answer])}</dd>
+    <dt>Priority rationale</dt><dd>${esc(item.reason)}</dd><dt>Uncertainty</dt><dd>Reported by the business. Account settings have not been independently verified.</dd>
+    <dt>Effort</dt><dd>${esc(item.remediation.effort)}</dd><dt>Cost</dt><dd>${esc(item.remediation.cost)}</dd>
+    ${item.remediation.dependencies.length ? `<dt>Do first</dt><dd>${esc(item.remediation.dependencies.join(", "))}</dd>` : ""}</dl>
+    <div><h3>What to do</h3><ol>${item.remediation.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
+    ${item.remediation.references.length ? `<p class="small">${officialLinks(item.remediation.references)}</p>` : ""}</div>
+    <div><h3>How to confirm the change</h3><p>${esc(item.remediation.confirm)}</p></div>
+    <div><h3>Evidence</h3>${item.evidence_ids.length ? `<ul>${item.evidence_ids.map(id => {
+      const capture = secure.captures.find(record => record.id === id);
+      return `<li>${esc(capture?.label || "Screenshot")} · ${esc(labels[capture?.status] || "Unavailable")} · User-submitted</li>`;
+    }).join("")}</ul>` : empty("No supporting screenshot has been submitted.")}
+    <a href="#secure-evidence">Add updated evidence</a></div>
+    <form data-finding-id="${esc(item.finding_id)}" class="inline"><label class="field">Finding status
+    <select name="change" aria-label="Finding status" required><option value="">Choose an update</option><option value="work">Start work</option>
+    <option value="report_resolved">Report fixed</option><option value="reassess">Request reassessment</option><option value="reopen">Reopen</option></select></label>
+    <button class="button secondary" type="submit">Save finding status</button>${errorBox()}</form></div></details>`).join("") :
+    panel("Findings",empty("No adaptive assessment findings yet. A reported gap will show up here with remediation steps."),"secure","Open assessment")}
+    <div>${link("secure","Run reassessment","secondary")}</div></div>`;
+}
+
+function secureWebsite() {
+  const {fixture_available,website_checks} = state.secure;
+  const reports = [...website_checks].reverse();
+  const latest = reports[0];
+  const prior = latest && reports.find(report => report.profile !== latest.profile);
+  const rows = latest?.checks.map(check => {
+    const preceding = prior?.checks.find(row => row.check === check.check);
+    return `<article class="secure-observation"><div><strong>${esc(check.check)}</strong><p>${esc(check.observation)}</p>
+      <p class="small muted">${esc(check.limitation)}</p>${preceding ? `<p class="small muted">${esc(prior.profile)} profile: ${esc(labels[preceding.state])}</p>` : ""}</div>
+      ${tag(labels[check.state] || check.state,check.state === "observed")}</article>`;
+  }).join("");
+  return `<div class="stack"><p class="notice">Controlled demonstration only. These are actual HTTP and TLS observations from a local fixture. Stored business website addresses are never scanned.</p>
+    ${fixture_available ? `<form id="website-check" class="card stack"><h2>Check the demonstration website</h2>
+    <label class="field">Demonstration profile<select name="profile" aria-label="Demonstration profile"><option value="before">Before changes</option>
+    <option value="after">After changes</option></select></label><label class="choice"><input type="checkbox" name="authorized" required>
+    I authorize a read-only check of the built-in demonstration site.</label>${errorBox()}<div><button class="button" type="submit">Run website check</button></div></form>` :
+    empty("The demonstration fixture runs on the local development server.")}
+    ${panel("Website check results",latest ? `<p class="muted small">${esc(latest.profile === "before" ? "Before changes" : "After changes")} · ${formatDate(latest.recorded_at)} · Controlled demonstration</p>
+    ${rows}<p class="notice">A missing header describes one response. It does not prove an exploitable vulnerability.</p>` : empty("Run the before profile, then the after profile to compare observations."))}
+    ${reports.length ? panel("Demonstration history",reports.map(item => record(item.profile === "before" ? "Before changes" : "After changes",
+    formatDate(item.recorded_at),tag("Fixture observation"))).join("")) : ""}</div>`;
+}
+
+function captureGuide(category) {
+  const guide = state.secure.capture_guides[category];
+  return guide ? `<p>${esc(guide.guidance)}</p>${guide.references.length ? `<p class="small">${officialLinks(guide.references)}</p>` : ""}` : "";
+}
+
+function secureEvidence() {
+  const {capture_available,capture_guides,captures,issues,analysis_fixture} = state.secure;
+  const entry = capture_available ? `<form id="capture" class="card stack"><h2>Submit a synthetic screenshot</h2>
+    <label class="field">Capture category<select name="category" aria-label="Capture category" required><option value="">Choose a category</option>
+    ${Object.entries(capture_guides).map(([id,guide]) => `<option value="${esc(id)}">${esc(guide.label)}</option>`).join("")}</select></label>
+    <div class="guide-box" data-capture-guide></div><label class="field">Link to a finding (optional)<select name="finding_id" aria-label="Link to a finding (optional)">
+    <option value="">No linked finding</option>${issues.map(item => `<option value="${esc(item.finding_id)}">${esc(item.title)}</option>`).join("")}</select></label>
+    <label class="field">Screenshot file<input type="file" name="file" accept="image/png,image/jpeg" required><small>PNG or JPEG. Maximum 2 MiB and 4 megapixels.</small></label>
+    <label class="choice"><input type="checkbox" name="redacted" required>I used synthetic data and removed sensitive details.</label>
+    ${errorBox()}<div><button class="button" type="submit">Save screenshot</button></div></form>` : empty("Screenshot intake is available on the local development server.");
+  const gallery = [...captures].reverse().map(item => `<article class="secure-observation"><div><strong>${esc(item.label)}</strong>
+    <p>User-submitted · ${formatDate(item.recorded_at)}${item.status === "retained" ? ` · Expires ${formatDate(item.expires * 1000)}` : ""}</p>
+    <p class="small muted">${item.finding_id ? "Linked to a finding" : "No linked finding"} · Pending human review</p></div>
+    <div class="inline">${tag(labels[item.status])}${item.status === "retained" ?
+    `<a class="button secondary compact" href="/api/secure/evidence/${esc(item.id)}" download>Download PNG</a>` : ""}
+    ${item.status !== "deleted" && capture_available ? `<button class="button danger compact" data-event="delete-capture" data-value="${esc(item.id)}">Delete screenshot</button>` : ""}</div></article>`).join("");
+  return `<div class="stack"><p class="notice">Use synthetic images only. Remove passwords, API keys, recovery codes, customer information and account identifiers. Screenshots are retained for seven days unless deleted sooner.</p>
+    ${entry}${panel("Saved screenshots",gallery || empty("No screenshots submitted yet."))}
+    ${panel("Synthetic analysis example",`<p>${esc(analysis_fixture.observation)}</p><p class="muted">${esc(analysis_fixture.uncertainty)}</p>
+    <p class="small muted">This example is a fixture. Your uploaded image was not analyzed by AI.</p>`)}</div>`;
+}
+
+function secureHistory() {
+  const rows = [...state.secure.history].reverse().map(entry => record(entry.title,
+    `${formatDate(entry.recorded_at)} · ${entry.source}${entry.answer ? ` · ${labels[entry.answer]}` : ""}`,
+    tag(labels[entry.status] || entry.status))).join("");
+  return `<div class="stack">${panel("Improvement history",rows || empty("Assessment and follow-up changes will appear here."))}
+    <p class="notice">Only an authorized verification workflow can independently verify a business improvement. The website demonstration never changes this history.</p></div>`;
 }
 
 function actions() {
@@ -319,7 +442,7 @@ function actions() {
       <div class="inline">${select("status",["open","in_progress","done"],action.status,"Status")}
       <button class="button secondary compact" type="submit">Save status</button></div></form>`;
   }).join("");
-  return `${intro("Action Center", "Track recommended actions and record what your business has completed.")}
+  return `${intro("Action Center", "Work through prerequisites and urgent actions, then record what your business has completed.")}
     ${panel("Recommended actions",rows || empty("No actions recorded yet. Complete the Secure self-assessment to get recommendations from your answers."),"secure","Open assessment")}`;
 }
 
@@ -369,7 +492,8 @@ function render(focus = false) {
     app.innerHTML = appShell("onboarding",onboarding());
   } else {
     const pages = {dashboard, assets, secure, actions, settings, history};
-    const page = Object.hasOwn(pages,route) ? pages[route]() : Object.hasOwn(upcoming,route) ? futurePage(route) : dashboard();
+    const page = ["secure-findings","secure-website","secure-evidence","secure-history"].includes(route) ? secure() :
+      Object.hasOwn(pages,route) ? pages[route]() : Object.hasOwn(upcoming,route) ? futurePage(route) : dashboard();
     app.innerHTML = appShell(route,page);
   }
   if (focus) document.querySelector("#main-content")?.focus({preventScroll:true});
@@ -398,6 +522,10 @@ function captureOnboarding(form) {
 async function mutation(url, method, data, message) {
   const response = await request(url,method,data);
   state.workspace = response.workspace;
+  if (response.secure) state.secure = response.secure;
+  else if (!state.secure || url.startsWith("/api/assets") || url.startsWith("/api/actions")) {
+    state.secure = (await request("/api/secure")).secure;
+  }
   state.notice = message;
 }
 
@@ -455,6 +583,11 @@ app.addEventListener("click", event => {
       await mutation(`/api/assets/${id}`,"DELETE",{},"Asset removed.");
       render(true);
     });
+  } else if (action === "delete-capture" && confirm("Delete the retained screenshot pixels? Its history marker will remain.")) {
+    runIn(button.closest("main"),button,async () => {
+      await mutation(`/api/secure/evidence/${id}`,"DELETE",{},"Screenshot deleted.");
+      render(true);
+    });
   }
 });
 
@@ -467,7 +600,20 @@ app.addEventListener("change", event => {
     const wrapper = field.form.querySelector("[data-asset-locator]");
     wrapper.classList.toggle("hidden",!["website","domain"].includes(field.value));
   }
+  if (field.form?.id === "capture" && field.name === "category") {
+    field.form.querySelector("[data-capture-guide]").innerHTML = captureGuide(field.value);
+  }
 });
+
+async function screenshotBase64(file) {
+  if (!(file instanceof File) || !file.size || file.size > 2 * 1024 * 1024) {
+    throw new Error("Choose a PNG or JPEG of 2 MiB or less.");
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunks = [];
+  for (let start = 0; start < bytes.length; start += 8192) chunks.push(String.fromCharCode(...bytes.subarray(start,start + 8192)));
+  return btoa(chunks.join(""));
+}
 
 app.addEventListener("submit", event => {
   event.preventDefault();
@@ -492,9 +638,26 @@ app.addEventListener("submit", event => {
       render(true);
     } else if (form.id === "assessment") {
       state.assessmentId ||= requestId();
-      await mutation("/api/assessments","POST",{request_id:state.assessmentId,answers:data},"Assessment saved. Results are self-reported.");
+      await mutation("/api/secure/assessments","POST",{request_id:state.assessmentId,answers:data},"Assessment saved. Results are self-reported.");
       state.assessmentId = null;
       navigate("dashboard");
+    } else if (form.id === "website-check") {
+      state.websiteId ||= requestId();
+      await mutation("/api/secure/website","POST",{request_id:state.websiteId,profile:data.profile,authorized:data.authorized === "on"},
+        "Demonstration observations saved.");
+      state.websiteId = null;
+      render(true);
+    } else if (form.id === "capture") {
+      state.captureId ||= requestId();
+      const image = await screenshotBase64(data.file);
+      const payload = {request_id:state.captureId,category:data.category,image,redacted:data.redacted === "on"};
+      if (data.finding_id) payload.finding_id = data.finding_id;
+      await mutation("/api/secure/evidence","POST",payload,"Screenshot saved for human review.");
+      state.captureId = null;
+      render(true);
+    } else if (form.dataset.findingId) {
+      await mutation(`/api/secure/findings/${form.dataset.findingId}`,"PATCH",data,"Finding status saved.");
+      render(true);
     } else if (form.dataset.actionId) {
       await mutation(`/api/actions/${form.dataset.actionId}`,"PATCH",data,"Action status saved.");
       render(true);
