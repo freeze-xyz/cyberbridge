@@ -8,6 +8,7 @@ Use Python 3.14. Run the following in PowerShell from the repository root. The s
 ```powershell
 python --version
 python -m pip install -r .\requirements-local.txt
+$env:CB_LIVE_AI = 'false'
 Set-Location .\backend
 python -B -m cyberbridge.dev_server --port 8000
 ```
@@ -21,7 +22,7 @@ Open [the local CyberBridge website](http://127.0.0.1:8000). Choose **Sign in** 
 3. Open **Digital Assets**. Add a device, edit its name, add a second device, then remove the second device.
 4. In **Secure**, answer every topic shown. Select **No** for MFA and **Not sure** for backups. Save and check **Latest findings**, **Open actions** and **Assessment coverage** on the dashboard.
 5. Open **Action Center**, set one action to **Done** and save. Reload the page and confirm that the status persists.
-6. Open **Verify**, **Recover**, **AI Assistant**, **Activity & incidents** and **Settings**. Verify and Recover use deterministic rules. Live AI remains in development.
+6. Open **Verify**, **Recover**, **AI Assistant**, **Activity & incidents** and **Settings**. In the Assistant, ask about business email and review the records cited in the answer. Switch to Bahasa Malaysia and read the built-in screenshot sample.
 7. Sign out, sign in as **Selat Trading** and create a separate workspace. Check that its assets, findings and actions are independent of Meranti Studio's records.
 8. Stop the server with `Ctrl+C`, restart it with the same database, and sign in as **Meranti Studio**. Confirm the assessment, assets and saved action status are still there.
 
@@ -43,6 +44,10 @@ Open [the local CyberBridge website](http://127.0.0.1:8000). Choose **Sign in** 
 6. From the incident, choose **Reassess in Secure**. Confirm the incident is selected, then answer **Yes** for MFA and save. The incident shows a linked Secure reassessment and the finding shows a self-reported resolution.
 7. Reload the site and confirm saved history. Sign in as **Selat Trading** and check that Meranti Studio's investigations and incidents are unavailable. Sign back in as Meranti Studio and remove a saved investigation report. Linked incident history remains available.
 
+## Phase 5 AI and browser testing
+
+The Assistant provides bilingual offline guidance from authorized workspace records. A separate, disabled-by-default Bedrock pilot runs the Secure, Verify and Recover specialists and reads code-owned training screenshots. Authorize both the setup and each individual request before using the Bedrock pilot. The [Phase 5 architecture and test guide](docs/ai.md) includes the complete fictional walkthrough, exact live setup, cost envelopes, a security review and Kiro readiness. Use the [labelled synthetic evaluation dataset](examples/phase5-evaluation.json) to check results.
+
 ## Tests and AWS packaging
 
 From the repository root, run the following in PowerShell. The automated suite includes Phase 1 tests, workspace behaviors and DynamoDB adapter tests with an injected fake client.
@@ -62,9 +67,9 @@ sam build --no-cached --template-file template.yaml
 
 ## Dependencies and limits
 
-- The local app uses Python 3.14, SQLite and a modern browser. Pillow is the only installable application dependency and is used for local screenshot sanitization. OpenSSL is used only for the loopback demonstration. The frontend uses HTML, CSS and JavaScript without external assets or a build step.
+- The local app uses Python 3.14, SQLite and a modern browser. Pillow handles local screenshot sanitization. Boto3 is optional for the live synthetic pilot, and OpenSSL supports the loopback demonstration. The frontend uses HTML, CSS and JavaScript without external assets or a build step.
 - The production Lambda adapter uses Boto3 from the Lambda runtime and an optional DynamoDB table in `ap-southeast-5`. The template leaves the authenticated API disabled until an approved issuer, audience, workspace scope and the table are configured. SAM and DynamoDB do not host the static website. Production browser sign-in and hosting remain integration work.
 - Phase 2 supports one business membership per identity, up to 100 live assets, 500 asset-registration receipts and 100 assessments per workspace. Each stored workspace snapshot also has a 280,000-byte cap. The first limit reached applies.
-- Website checks are limited to the two code-owned loopback demonstration profiles. Screenshot intake is development-only and accepts synthetic images. Verify compares structured entries and analyzes text and URL structure offline. Recover records a business-reported incident and checklist. Document extraction, independent verification and live AI remain unavailable.
+- Website checks use two code-owned loopback profiles. Screenshot intake is development-only and accepts synthetic images. Verify compares structured entries and analyzes text and URL structure offline. Recover records a business-reported incident and checklist. The optional Bedrock pilot supports synthetic inputs. Document extraction and independent verification remain future integration work.
 
 See [Phase 4 architecture and security review](docs/verify-recover.md) for Verify, Recover and the shared workflow. [Secure](docs/secure.md), [Phase 2 architecture](docs/platform.md), [Phase 1 decisions](docs/architecture.md) and [repository instructions](AGENTS.md) remain available.

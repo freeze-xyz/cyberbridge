@@ -1,5 +1,7 @@
 """DynamoDB transaction adapter. The caller supplies a Malaysia-region SDK client."""
 
+import json
+
 from ..core.access import AccessDenied, BusinessScope
 from .storage import Conflict, Membership, Snapshot, StoreUnavailable, Workspace, encode_for_scope, read_workspace
 
@@ -14,6 +16,9 @@ def _business(business_id: str) -> dict:
 
 def _actor(actor_id: str) -> dict:
     return _key(f"ACTOR#{actor_id}", "MEMBERSHIP")
+
+
+AI_LEDGER = _key("SYSTEM#AI", "SYNTHETIC-PILOT")
 
 
 def _member(item: dict) -> Membership | None:
@@ -86,3 +91,33 @@ class DynamoStore:
             if self.membership(scope.actor_id) != Membership(scope.business_id, True):
                 raise AccessDenied("Business access denied") from None
             raise
+
+    def mutate_ai_ledger(self, scope: BusinessScope, change) -> None:
+        for _ in range(4):
+            if self.membership(scope.actor_id) != Membership(scope.business_id, True):
+                raise AccessDenied("Business access denied")
+            current = self._call("get_item", TableName=self.table_name, Key=AI_LEDGER, ConsistentRead=True).get("Item")
+            try:
+                attempts = json.loads(current["data"]["S"]) if current else {}
+                revision = int(current["revision"]["N"]) if current else 0
+                if type(attempts) is not dict:
+                    raise ValueError
+            except (ValueError, TypeError, KeyError):
+                raise StoreUnavailable("The AI pilot ledger is unavailable") from None
+            item = {**AI_LEDGER, "data": {"S": json.dumps(change(attempts), separators=(",", ":"))}, "revision": {"N": str(revision + 1)}}
+            update = {"TableName": self.table_name, "Item": item, "ConditionExpression": "attribute_not_exists(pk)"}
+            if current:
+                update.update(ConditionExpression="#revision = :old", ExpressionAttributeNames={"#revision": "revision"},
+                              ExpressionAttributeValues={":old": {"N": str(revision)}})
+            try:
+                self._call("transact_write_items", TransactItems=[
+                    {"ConditionCheck": {"TableName": self.table_name, "Key": _actor(scope.actor_id),
+                     "ConditionExpression": "#business = :business AND #active = :active",
+                     "ExpressionAttributeNames": {"#business": "business_id", "#active": "active"},
+                     "ExpressionAttributeValues": {":business": {"S": scope.business_id}, ":active": {"BOOL": True}}}},
+                    {"Put": update},
+                ])
+                return
+            except Conflict:
+                continue
+        raise Conflict("The AI pilot ledger changed. No automatic model retry was performed.")

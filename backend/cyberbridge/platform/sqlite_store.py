@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import sqlite3
 
@@ -35,6 +36,7 @@ class SQLiteStore:
                     PRIMARY KEY (business_id, capture_id), FOREIGN KEY (business_id) REFERENCES workspaces(business_id)
                 );
                 CREATE INDEX IF NOT EXISTS evidence_expiration ON evidence_images(expires);
+                CREATE TABLE IF NOT EXISTS ai_pilot (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
             """)
 
     @contextmanager
@@ -110,6 +112,25 @@ class SQLiteStore:
     def purge_evidence(self, now: int) -> None:
         with self._connection() as connection:
             connection.execute("DELETE FROM evidence_images WHERE expires <= ?", (now,))
+
+    def mutate_ai_ledger(self, scope: BusinessScope, change) -> None:
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            member = connection.execute(
+                "SELECT 1 FROM memberships WHERE actor_id = ? AND business_id = ? AND active = 1",
+                (scope.actor_id, scope.business_id),
+            ).fetchone()
+            if member is None:
+                raise AccessDenied("Business access denied")
+            row = connection.execute("SELECT data FROM ai_pilot WHERE id = 1").fetchone()
+            try:
+                attempts = json.loads(row[0]) if row else {}
+            except (ValueError, TypeError):
+                raise StoreUnavailable("The AI pilot ledger is unavailable") from None
+            if type(attempts) is not dict:
+                raise StoreUnavailable("The AI pilot ledger is unavailable")
+            updated = json.dumps(change(attempts), separators=(",", ":"))
+            connection.execute("INSERT INTO ai_pilot VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", (updated,))
 
     def revoke(self, actor_id: str) -> None:
         """Local administrative operation, without an HTTP route."""

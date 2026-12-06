@@ -26,6 +26,8 @@ Sanitized PNGs live in a scoped SQLite table, separate from the versioned busine
 
 ## Bedrock integration requirements
 
+Phase 5 adds [a scoped Assistant and a synthetic screenshot pilot](ai.md). The description below records the original Phase 3 adapter. Production uploads remain gated and the pilot cannot receive saved evidence.
+
 The image adapter prepares a bounded Converse request and parses visible observations with a screen region, uncertainty and evidence ID. Candidate results remain inferred and require review. The example in the interface is synthetic and independent of any submitted image. There is no invocation route or Bedrock IAM change. [Bedrock Converse reference](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html)
 
 Before enabling live analysis, approve a Malaysia-compatible routing and retention policy, choose an approved model and profile, implement private encrypted media storage and quarantine, bind an authenticated review workflow to scoped evidence, and evaluate model output and image prompt-injection behavior with synthetic fixtures. Keep independent verification separate from model suggestions. Production screenshot intake and public website egress require separate design and authorization. Phase 3 does not deploy resources or call paid AI services.

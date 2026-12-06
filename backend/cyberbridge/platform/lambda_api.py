@@ -94,6 +94,12 @@ def lambda_handler(event: object, context: object) -> dict:
         response = _handle(_object(event))
     except Exception as error:
         response = respond_error(error)
-    return {"statusCode": response.status, "headers": {**SECURITY_HEADERS, "content-type": "application/json; charset=utf-8",
-                                                          "strict-transport-security": "max-age=31536000"},
-            "body": response.body().decode("utf-8")}
+    binary = isinstance(response.data, bytes)
+    headers = {**SECURITY_HEADERS, "content-type": "image/png" if binary else "application/json; charset=utf-8",
+               "strict-transport-security": "max-age=31536000"}
+    if binary:
+        if response.attachment:
+            headers["content-disposition"] = 'attachment; filename="cyberbridge-evidence.png"'
+        return {"statusCode": response.status, "headers": headers, "isBase64Encoded": True,
+                "body": base64.b64encode(response.data).decode("ascii")}
+    return {"statusCode": response.status, "headers": headers, "body": response.body().decode("utf-8")}

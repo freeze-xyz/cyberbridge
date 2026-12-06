@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import json
 import re
 
+from ..ai import image_fixture
+from ..ai.pilot import PilotLimit, PilotReceipt
+from ..ai.providers import AIProviderError
 from ..core.access import AccessDenied
 from ..core.context import ContextUnavailable
 from ..core.models import AssetKind
@@ -34,6 +37,7 @@ SECURITY_HEADERS = {
 class Response:
     status: int
     data: dict | bytes
+    attachment: bool = True
 
     def body(self) -> bytes:
         if isinstance(self.data, bytes):
@@ -83,6 +87,12 @@ def respond_error(error: Exception) -> Response:
         return Response(404, {"error": "The selected business context is unavailable"})
     if isinstance(error, Conflict):
         return Response(409, {"error": str(error)})
+    if isinstance(error, PilotReceipt):
+        return Response(409, {"error": str(error), "code": "duplicate_attempt"})
+    if isinstance(error, PilotLimit):
+        return Response(429, {"error": str(error), "code": "pilot_limit"})
+    if isinstance(error, AIProviderError):
+        return Response(429 if error.code == "throttled" else 503, {"error": str(error), "code": error.code})
     if isinstance(error, StoreUnavailable):
         return Response(503, {"error": "Business storage is temporarily unavailable"})
     if isinstance(error, (LabBusy, ImageBusy)):
@@ -98,6 +108,16 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
     if actor is None:
         return Response(401, {"error": "Sign in to open a business workspace"})
     try:
+        if (method, path) == ("GET", "/api/assistant"):
+            return Response(200, platform.assistant.status())
+        if (method, path) == ("POST", "/api/assistant"):
+            return Response(200, platform.assistant.ask(actor, data))
+        if (method, path) == ("POST", "/api/assistant/screenshot"):
+            return Response(200, platform.assistant.screenshot(actor, data))
+        if method == "GET" and path.startswith("/api/assistant/fixture/"):
+            category = path.removeprefix("/api/assistant/fixture/")
+            if category in image_fixture.FIXTURES:
+                return Response(200, image_fixture.synthetic_png(category), attachment=False)
         if path == "/api/secure" or path.startswith("/api/secure/"):
             return _secure(platform, actor, method, path, data)
         if path in ("/api/verify", "/api/recover") or path.startswith(("/api/verify/", "/api/recover/")):
@@ -130,7 +150,7 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
             return Response(404, {"error": "This feature is unavailable"})
         return Response(200, {"workspace": present(workspace)})
     except (HTTPError, ValueError, AccessDenied, MissingRecord, ContextUnavailable, Conflict, StoreUnavailable,
-            LabBusy, LabUnavailable, ImageBusy, ImageUnavailable) as error:
+            LabBusy, LabUnavailable, ImageBusy, ImageUnavailable, PilotLimit, PilotReceipt, AIProviderError) as error:
         return respond_error(error)
 
 

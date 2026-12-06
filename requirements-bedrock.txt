@@ -1,0 +1,2 @@
+# Optional local SDK for explicitly authorized synthetic Bedrock testing.
+boto3>=1.40.38,<2

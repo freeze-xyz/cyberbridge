@@ -84,6 +84,7 @@ function investigationDetail(item) {
     <section class="card stack"><h2>Investigation follow-up</h2><p>Open a Recover case only if your business reports exposure or loss of access.</p>
     <div class="inline">${item.incident_id ? link(`recover-case-${esc(item.incident_id)}`,"Open linked incident") :
       link(`recover-escalate-${esc(item.id)}`,"Report exposure in Recover")}
+      ${link(`assistant-case-${esc(item.id)}`,"Explain in Assistant","secondary")}
       <button type="button" class="button secondary" data-event="remove-investigation" data-value="${esc(item.id)}">Remove saved report</button></div></section></div>`;
 }
 
@@ -151,6 +152,7 @@ function incidentDetail(item) {
     ${panel("Related business context",`${item.related_findings.length ? item.related_findings.map(finding => record(finding.summary,
       labels[finding.provenance] || finding.provenance)).join("") : empty("No matching findings were linked.")}
     ${item.investigation_id ? `<p><a href="#verify-case-${esc(item.investigation_id)}">View source investigation</a></p>` : ""}
+    <p><a href="#assistant-case-${esc(item.id)}">Explain in Assistant</a></p>
     <p class="small muted">${item.assessment_ids.length ? `${item.assessment_ids.length} linked Secure reassessment${item.assessment_ids.length === 1 ? "" : "s"}` : "No linked Secure reassessments yet."}</p>
     ${item.history.length > 1 ? `<ul class="workflow-timeline">${[...item.history].reverse().map(change => `<li>${esc(caseStatus[change.status])} · ${formatDate(change.recorded_at)}</li>`).join("")}</ul>` : ""}`)}</div>
     ${panel("Recovery checklist",`<p class="muted">${tasksDone} of ${item.tasks.length} steps reported complete.</p>

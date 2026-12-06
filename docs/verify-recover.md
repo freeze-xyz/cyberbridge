@@ -27,6 +27,8 @@ The existing Business Security Context Engine checks membership and asset owners
 
 ## Bedrock preparation
 
+Phase 5 builds on these contracts with a separate, closed-vocabulary [synthetic Bedrock pilot and offline workspace Assistant](ai.md). The adapter described below is the Phase 4 contract and remains available for offline evaluation.
+
 The offline specialist adapter prepares distinct Secure, Verify and Recover instructions using the shared `AdviceRequest` interface, with system instructions separate from the coded evidence. It supplies bounded structured schemas for evidence interpretation, business impact, contextual risk and recommendations. The validator rejects extra fields, unknown references, duplicate fields and unsupported confidence labels. Candidate output is inferred advice requiring human review. Simulated output is labelled as a fixture and cannot create verified findings. The software coordinator owns routing and writes. No specialist is invoked by an application route.
 
 For a live pilot, approve Malaysia-compatible model routing and data handling, decide which scoped and redacted evidence may be shared, configure a production provider with explicit permissions, evaluate outputs and injection resistance on synthetic cases, and establish an independent human review workflow. Secure file extraction, production screenshot intake, independently verified findings, and account or payment integrations remain future work.

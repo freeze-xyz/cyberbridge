@@ -20,6 +20,25 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '^[A-Za-z0-9_:/.-]{0,120}$'
+  EnableSyntheticAi:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  AiFoundationModel:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^(?!global\.)[a-z0-9][a-z0-9.:-]{1,160}$'
+    Description: Exact foundation model ID approved for global routing of synthetic data
+  AiInputRate:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 100
+  AiOutputRate:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 100
 
 Conditions:
   InMalaysia: !Equals [!Ref AWS::Region, 'ap-southeast-5']
@@ -29,6 +48,10 @@ Conditions:
     - !Not [!Equals [!Ref JwtIssuer, '']]
     - !Not [!Equals [!Ref JwtAudience, '']]
     - !Not [!Equals [!Ref JwtWorkspaceScope, '']]
+  AiPilotEnabled: !And
+    - !Condition EnableBusinessApi
+    - !Equals [!Ref EnableSyntheticAi, 'true']
+    - !Not [!Equals [!Ref AiFoundationModel, '']]
 
 Resources:
   HealthApi:
@@ -143,7 +166,7 @@ Resources:
       Handler: cyberbridge.platform.lambda_api.lambda_handler
       Runtime: python3.14
       MemorySize: 256
-      Timeout: 10
+      Timeout: !If [AiPilotEnabled, 25, 10]
       Role: !GetAtt PlatformRole.Arn
       LoggingConfig:
         LogGroup: !Ref PlatformLogGroup
@@ -153,6 +176,12 @@ Resources:
           CB_JWT_ISSUER: !Ref JwtIssuer
           CB_JWT_AUDIENCE: !Ref JwtAudience
           CB_JWT_SCOPE: !Ref JwtWorkspaceScope
+          CB_LIVE_AI: !If [AiPilotEnabled, 'true', 'false']
+          CB_AI_ROUTING_APPROVAL: !If [AiPilotEnabled, 'global-synthetic-only', 'disabled']
+          CB_BEDROCK_MODEL_ID: !If [AiPilotEnabled, !Sub 'global.${AiFoundationModel}', '']
+          CB_AI_APPROVED_MODEL: !If [AiPilotEnabled, !Sub 'global.${AiFoundationModel}', '']
+          CB_AI_INPUT_RATE: !Sub '${AiInputRate}'
+          CB_AI_OUTPUT_RATE: !Sub '${AiOutputRate}'
       Events:
         Workspace:
           Type: HttpApi
@@ -199,6 +228,33 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${PlatformLogGroup}:log-stream:*'
+        - !If
+          - AiPilotEnabled
+          - PolicyName: InvokeApprovedSyntheticInference
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${AiFoundationModel}'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref AWS::Region
+                - Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${AiFoundationModel}'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: !Ref AWS::Region
+                      bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${AiFoundationModel}'
+                - Effect: Allow
+                  Action: bedrock:InvokeModel
+                  Resource: !Sub 'arn:${AWS::Partition}:bedrock:::foundation-model/${AiFoundationModel}'
+                  Condition:
+                    StringEquals:
+                      aws:RequestedRegion: unspecified
+                      bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${AiFoundationModel}'
+          - !Ref AWS::NoValue
 
 Outputs:
   HealthUrl:

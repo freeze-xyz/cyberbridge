@@ -1,7 +1,7 @@
 "use strict";
 
 const app = document.querySelector("#app");
-const state = {session: null, workspace: null, setup: null, secure: null, response: null, step: 0, onboarding: {}, asset: null, menu: false,
+const state = {session: null, workspace: null, setup: null, secure: null, response: null, assistant: newAssistant(), step: 0, onboarding: {}, asset: null, menu: false,
   notice: "", failure: "", assessmentId: null, websiteId: null, captureId: null};
 const drawings = {
   shield:'<path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
@@ -91,18 +91,19 @@ async function request(url, method = "GET", data) {
 
 function clearWorkspace(session) {
   Object.assign(state,{session,workspace:null,setup:null,secure:null,response:null,step:0,onboarding:{},asset:null,
-    assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
+    assistant:newAssistant(),assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
 }
 
 async function loadWorkspace() {
   const session = state.session;
-  const [workspace, setup] = await Promise.all([request("/api/workspace"), request("/api/setup")]);
+  const [workspace, setup, assistantConfig] = await Promise.all([request("/api/workspace"), request("/api/setup"), request("/api/assistant")]);
   const [secure, response] = workspace.workspace ? await Promise.all([request("/api/secure"), request("/api/verify")]) : [null,null];
   if (state.session !== session) return;
   state.workspace = workspace.workspace;
   state.setup = setup;
   state.secure = secure?.secure || null;
   state.response = response?.response || null;
+  state.assistant.config = assistantConfig;
 }
 
 function navigate(route) {
@@ -172,11 +173,11 @@ function appShell(route, content) {
     <div class="workspace-label">${tile("building")}<strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div>
     <nav class="sidebar-nav" aria-label="Workspace">${groups.map(([heading, entries]) =>
     `${heading ? `<span class="nav-caption">${heading}</span>` : ""}${entries.map(([href,label,graphic]) =>
-      `<a href="#${href}"${current(/^(secure|verify|recover)-/.exec(route)?.[1] || route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
+      `<a href="#${href}"${current(/^(secure|verify|recover|assistant)-/.exec(route)?.[1] || route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
     <div class="sidebar-footer"><a href="#home" class="button secondary compact">Website home</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
-    ${tag(state.session?.development ? "Local development" : "Business workspace", true)}</div>
+    ${tag(state.session?.development ? "Local workspace" : "Business workspace", true)}</div>
     <div class="inline">${themeButton()}${state.session?.development ? '<button class="button compact secondary" data-event="sign-out">Sign out</button>' : ""}</div></header>
     <main class="content" id="main-content" tabindex="-1">${notice ? `<p class="success" role="status">${esc(notice)}</p>` : ""}
     ${errorBox()}${content}</main></div></div>`;
@@ -419,7 +420,7 @@ function captureGuide(category) {
 }
 
 function secureEvidence() {
-  const {capture_available,capture_guides,captures,issues,analysis_fixture} = state.secure;
+  const {capture_available,capture_guides,captures,issues} = state.secure;
   const entry = capture_available ? `<form id="capture" class="card stack"><h2>Submit a synthetic screenshot</h2>
     <label class="field">Capture category<select name="category" aria-label="Capture category" required><option value="">Choose a category</option>
     ${Object.entries(capture_guides).map(([id,guide]) => `<option value="${esc(id)}">${esc(guide.label)}</option>`).join("")}</select></label>
@@ -432,12 +433,13 @@ function secureEvidence() {
     <p>User-submitted · ${formatDate(item.recorded_at)}${item.status === "retained" ? ` · Expires ${formatDate(item.expires * 1000)}` : ""}</p>
     <p class="small muted">${item.finding_id ? "Linked to a finding" : "No linked finding"} · Pending human review</p></div>
     <div class="inline">${tag(labels[item.status])}${item.status === "retained" ?
-    `<a class="button secondary compact" href="/api/secure/evidence/${esc(item.id)}" download>Download PNG</a>` : ""}
+    `<a class="button secondary compact" href="/api/secure/evidence/${esc(item.id)}" download>Download PNG</a>
+    <a href="#assistant-capture-${esc(item.id)}">Open in Assistant</a>` : ""}
     ${item.status !== "deleted" && capture_available ? `<button class="button danger compact" data-event="delete-capture" data-value="${esc(item.id)}">Delete screenshot</button>` : ""}</div></article>`).join("");
   return `<div class="stack"><p class="notice">Use synthetic images only. Remove passwords, API keys, recovery codes, customer information and account identifiers. Screenshots are retained for seven days unless deleted sooner.</p>
     ${entry}${panel("Saved screenshots",gallery || empty("No screenshots submitted yet."))}
-    ${panel("Synthetic analysis example",`<p>${esc(analysis_fixture.observation)}</p><p class="muted">${esc(analysis_fixture.uncertainty)}</p>
-    <p class="small muted">This example is a fixture. Your uploaded image was not analyzed by AI.</p>`)}</div>`;
+    ${panel("Screenshot training",`<p>Review a built-in exercise in the Assistant. Saved screenshots remain available for human review.</p>`,
+    "assistant","Open Assistant")}</div>`;
 }
 
 function secureHistory() {
@@ -460,18 +462,6 @@ function actions() {
   }).join("");
   return `${intro("Action Center", "Work through prerequisites and urgent actions, then record what your business has completed.")}
     ${panel("Recommended actions",rows || empty("No actions recorded yet. Complete the Secure self-assessment to get recommendations from your answers."),"secure","Open assessment")}`;
-}
-
-const upcoming = {
-  assistant:["AI Assistant","A future place to ask questions about your business security practices.",[
-    ["Guided assistance","Live AI requests are disabled. Your business details stay in the current workspace.","assist"],
-  ]],
-};
-function futurePage(route) {
-  const [title, description, items] = upcoming[route];
-  return `${intro(title,description)}<p class="notice">The assistant is in development. Use Secure, Verify or Recover for current guidance.</p>
-    <div class="two-col public-section">${items.map(([name,copy,graphic]) => `<article class="card body-card">${tile(graphic)}
-    <h2>${name}</h2><p class="muted">${copy}</p><div>${tag("In development")}</div></article>`).join("")}</div>`;
 }
 
 function settings() {
@@ -502,7 +492,8 @@ function render(focus = false) {
     const pages = {dashboard, assets, secure, actions, settings, history};
     const page = route === "verify" || route.startsWith("verify-") ? verifyPage(route) :
       route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
-      Object.hasOwn(pages,route) ? pages[route]() : Object.hasOwn(upcoming,route) ? futurePage(route) : dashboard();
+      route === "assistant" || route.startsWith("assistant-") ? assistantPage(route) :
+      Object.hasOwn(pages,route) ? pages[route]() : dashboard();
     app.innerHTML = appShell(route,page);
   }
   if (focus) document.querySelector("#main-content")?.focus({preventScroll:true});
@@ -557,6 +548,13 @@ async function runIn(container, button, operation) {
 app.addEventListener("click", event => {
   const button = event.target.closest("[data-event]");
   if (!button) return;
+  if (button.dataset.event === "assistant-reset") {
+    const {locale,config,category} = state.assistant;
+    state.assistant = {...newAssistant(),locale,config,category};
+    render();
+    document.querySelector("#assistant-ask textarea")?.focus();
+    return;
+  }
   const id = button.dataset.value;
   const action = button.dataset.event;
   if (action === "theme") {
@@ -614,6 +612,7 @@ app.addEventListener("click", event => {
 
 app.addEventListener("change", event => {
   const field = event.target;
+  changeAssistant(field);
   if (field.name === "platforms" && field.value === "Website") {
     field.form.querySelector("[data-website]").classList.toggle("hidden",!field.checked);
   }
@@ -639,9 +638,12 @@ async function screenshotBase64(file) {
 app.addEventListener("submit", event => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.assistantBusy) return;
   const data = Object.fromEntries(new FormData(form));
   runIn(form,event.submitter,async () => {
-    if (form.id === "onboarding") {
+    if (form.id.startsWith("assistant-")) {
+      await submitAssistant(form,data,event.submitter);
+    } else if (form.id === "onboarding") {
       captureOnboarding(form);
       if (state.step < 2) {
         state.step += 1;

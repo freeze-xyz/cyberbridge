@@ -1230,6 +1230,57 @@ legend {
   }
 }
 
+.assistant-bar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.assistant-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.assistant-turn {
+  padding: 1rem;
+  background: var(--soft);
+  border-radius: .8rem;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.assistant-list {
+  margin: .5rem 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.assistant-list li + li {
+  margin-block-start: .45rem;
+}
+
+.assistant-page img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+}
+
+.assistant-page a:not(.button) {
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+[data-assistant-pending]:empty {
+  display: none;
+}
+
+@media(max-width:960px) {
+  .assistant-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media(prefers-reduced-motion:no-preference) {
   .button,.sidebar-nav a {
     transition: background-color .15s ease,color .15s ease,filter .15s ease;

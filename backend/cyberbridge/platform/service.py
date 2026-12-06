@@ -26,7 +26,8 @@ class BusinessConflict(Conflict):
 
 
 class Platform:
-    def __init__(self, store: WorkspaceStore, *, image_store=None, website_lab=None) -> None:
+    def __init__(self, store: WorkspaceStore, *, image_store=None, website_lab=None, pilot=None) -> None:
+        from .assistant import WorkspaceAssistant
         from .response_service import ResponseWorkspace
         from .secure_service import SecureWorkspace
 
@@ -36,6 +37,7 @@ class Platform:
         self.registry = build_registry()
         self.secure = SecureWorkspace(self, image_store, website_lab)
         self.response = ResponseWorkspace(self)
+        self.assistant = WorkspaceAssistant(self, pilot)
 
     def scope(self, actor_id: str) -> BusinessScope | None:
         identifier(actor_id, "actor ID")

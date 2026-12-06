@@ -25,6 +25,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/response.js": ("response.js", "text/javascript; charset=utf-8"),
+    "/assistant.js": ("assistant.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
 
@@ -88,7 +89,8 @@ def create_server(port: int, database: Path) -> ThreadingHTTPServer:
 
         def _json(self, response: Response, cookie: str | None = None) -> None:
             if isinstance(response.data, bytes):
-                self._send(response.status, response.body(), "image/png", attachment="cyberbridge-evidence.png")
+                filename = "cyberbridge-evidence.png" if response.attachment else None
+                self._send(response.status, response.body(), "image/png", attachment=filename)
             else:
                 self._send(response.status, response.body(), "application/json; charset=utf-8", cookie)
 
