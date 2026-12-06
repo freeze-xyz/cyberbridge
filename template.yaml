@@ -1,29 +1,17 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: CyberBridge health endpoint and gated business platform in Malaysia
-
+Description: CyberBridge authenticated beta in Malaysia (private S3, CloudFront, Cognito, REST API, DynamoDB)
 Parameters:
-  ProvisionDataTable:
-    Type: String
-    AllowedValues: ['true', 'false']
-    Default: 'false'
-  JwtIssuer:
+  SiteDomain:
     Type: String
     Default: ''
-    AllowedPattern: '^$|^https://[^\s?#@]+$'
-    Description: Approved HTTPS OIDC issuer in Malaysia
-  JwtAudience:
-    Type: String
-    Default: ''
-    AllowedPattern: '^[A-Za-z0-9_:/.-]{0,255}$'
-  JwtWorkspaceScope:
-    Type: String
-    Default: ''
-    AllowedPattern: '^[A-Za-z0-9_:/.-]{0,120}$'
+    AllowedPattern: '^$|^[a-z0-9]{8,32}\.cloudfront\.net$'
+    Description: Leave empty on the first deployment. Then set it to the SiteDomain output so Cognito accepts the sign-in redirect.
   EnableSyntheticAi:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
+    Description: Keep false for the beta. Live Bedrock calls stay disabled.
   AiFoundationModel:
     Type: String
     Default: ''
@@ -39,35 +27,106 @@ Parameters:
     Default: 5
     MinValue: 1
     MaxValue: 100
-
 Conditions:
-  InMalaysia: !Equals [!Ref AWS::Region, 'ap-southeast-5']
-  CreateDataTable: !And [!Condition InMalaysia, !Equals [!Ref ProvisionDataTable, 'true']]
-  EnableBusinessApi: !And
-    - !Condition CreateDataTable
-    - !Not [!Equals [!Ref JwtIssuer, '']]
-    - !Not [!Equals [!Ref JwtAudience, '']]
-    - !Not [!Equals [!Ref JwtWorkspaceScope, '']]
+  HasSiteDomain: !Not [!Equals [!Ref SiteDomain, '']]
   AiPilotEnabled: !And
-    - !Condition EnableBusinessApi
     - !Equals [!Ref EnableSyntheticAi, 'true']
     - !Not [!Equals [!Ref AiFoundationModel, '']]
-
+Rules:
+  MalaysiaOnly:
+    Assertions:
+      - Assert: !Equals [!Ref AWS::Region, 'ap-southeast-5']
+        AssertDescription: Deploy this stack only in ap-southeast-5.
 Resources:
-  HealthApi:
-    Type: AWS::Serverless::HttpApi
+  # ---------------------------------------------------------------- Sign-in (invite only)
+  UserPool:
+    Type: AWS::Cognito::UserPool
     Properties:
-      StageName: '$default'
-      DefaultRouteSettings:
-        ThrottlingBurstLimit: 10
-        ThrottlingRateLimit: 5
-      DefinitionBody:
-        openapi: '3.0.1'
-        info:
-          title: CyberBridge Health
-          version: '1.0'
-        paths: {}
-
+      UserPoolName: !Sub '${AWS::StackName}-testers'
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: CyberBridge beta invitation
+          EmailMessage: 'You are invited to test CyberBridge with fictional business data only. Sign in with {username} and the temporary password {####}.'
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 3
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+  WorkspaceResourceServer:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      Identifier: cyberbridge
+      Name: CyberBridge workspace
+      Scopes:
+        - ScopeName: workspace
+          ScopeDescription: Use the invited tester's own CyberBridge workspace
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: WorkspaceResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub '${AWS::StackName}-site'
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [cyberbridge/workspace]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs:
+        - !If [HasSiteDomain, !Sub 'https://${SiteDomain}/', 'http://localhost/']
+      LogoutURLs:
+        - !If [HasSiteDomain, !Sub 'https://${SiteDomain}/', 'http://localhost/']
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 1
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Sub '${AWS::StackName}-${AWS::AccountId}'
+      ManagedLoginVersion: 1
+  # ---------------------------------------------------------------- API (REST API, Cognito authorizer)
+  BetaApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      EndpointConfiguration:
+        Type: REGIONAL
+      BinaryMediaTypes:
+        - image~1png
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingBurstLimit: 20
+          ThrottlingRateLimit: 10
+      Auth:
+        DefaultAuthorizer: CognitoUsers
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoUsers:
+            UserPoolArn: !GetAtt UserPool.Arn
+            AuthorizationScopes: [cyberbridge/workspace]
+            Identity:
+              Header: Authorization
   HealthFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -81,19 +140,18 @@ Resources:
         LogGroup: !Ref HealthLogGroup
       Events:
         Health:
-          Type: HttpApi
+          Type: Api
           Properties:
-            ApiId: !Ref HealthApi
+            RestApiId: !Ref BetaApi
             Path: /health
             Method: GET
-            PayloadFormatVersion: '2.0'
-
+            Auth:
+              Authorizer: NONE
   HealthLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub '/cyberbridge/${AWS::StackName}/health'
       RetentionInDays: 14
-
   HealthRole:
     Type: AWS::IAM::Role
     Properties:
@@ -114,10 +172,9 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${HealthLogGroup}:log-stream:*'
-
+  # ---------------------------------------------------------------- Business platform
   BusinessData:
     Type: AWS::DynamoDB::Table
-    Condition: CreateDataTable
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -134,33 +191,8 @@ Resources:
           KeyType: RANGE
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
-
-  PlatformApi:
-    Type: AWS::Serverless::HttpApi
-    Condition: EnableBusinessApi
-    Properties:
-      StageName: '$default'
-      DefaultRouteSettings:
-        ThrottlingBurstLimit: 20
-        ThrottlingRateLimit: 10
-      Auth:
-        DefaultAuthorizer: BusinessJwt
-        Authorizers:
-          BusinessJwt:
-            IdentitySource: '$request.header.Authorization'
-            JwtConfiguration:
-              issuer: !Ref JwtIssuer
-              audience: [!Ref JwtAudience]
-      DefinitionBody:
-        openapi: '3.0.1'
-        info:
-          title: CyberBridge Platform
-          version: '1.0'
-        paths: {}
-
   PlatformFunction:
     Type: AWS::Serverless::Function
-    Condition: EnableBusinessApi
     Properties:
       CodeUri: backend/
       Handler: cyberbridge.platform.lambda_api.lambda_handler
@@ -173,9 +205,9 @@ Resources:
       Environment:
         Variables:
           CB_DYNAMO_TABLE: !Ref BusinessData
-          CB_JWT_ISSUER: !Ref JwtIssuer
-          CB_JWT_AUDIENCE: !Ref JwtAudience
-          CB_JWT_SCOPE: !Ref JwtWorkspaceScope
+          CB_JWT_ISSUER: !Sub 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPool}'
+          CB_JWT_AUDIENCE: !Ref UserPoolClient
+          CB_JWT_SCOPE: cyberbridge/workspace
           CB_LIVE_AI: !If [AiPilotEnabled, 'true', 'false']
           CB_AI_ROUTING_APPROVAL: !If [AiPilotEnabled, 'global-synthetic-only', 'disabled']
           CB_BEDROCK_MODEL_ID: !If [AiPilotEnabled, !Sub 'global.${AiFoundationModel}', '']
@@ -184,25 +216,18 @@ Resources:
           CB_AI_OUTPUT_RATE: !Sub '${AiOutputRate}'
       Events:
         Workspace:
-          Type: HttpApi
+          Type: Api
           Properties:
-            ApiId: !Ref PlatformApi
+            RestApiId: !Ref BetaApi
             Path: /api/{proxy+}
             Method: ANY
-            PayloadFormatVersion: '2.0'
-            Auth:
-              AuthorizationScopes: [!Ref JwtWorkspaceScope]
-
   PlatformLogGroup:
     Type: AWS::Logs::LogGroup
-    Condition: EnableBusinessApi
     Properties:
       LogGroupName: !Sub '/cyberbridge/${AWS::StackName}/platform'
       RetentionInDays: 14
-
   PlatformRole:
     Type: AWS::IAM::Role
-    Condition: EnableBusinessApi
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -255,13 +280,133 @@ Resources:
                       aws:RequestedRegion: unspecified
                       bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.${AiFoundationModel}'
           - !Ref AWS::NoValue
-
+  # ---------------------------------------------------------------- Private website
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowOnlyThisDistribution
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${SiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}'
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt SiteBucket.Arn
+              - !Sub '${SiteBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  SiteAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-site'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  SiteHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${AWS::StackName}-site-headers'
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self' https://${AWS::StackName}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+        CustomHeadersConfig:
+          Items:
+            - Header: permissions-policy
+              Value: camera=(), microphone=(), geolocation=()
+              Override: true
+  SiteDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub '${AWS::StackName} authenticated beta'
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+          - Id: api
+            DomainName: !Sub '${BetaApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+            OriginPath: /prod
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref SiteHeaders
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
 Outputs:
-  HealthUrl:
-    Value: !Sub 'https://${HealthApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/health'
+  SiteDomain:
+    Value: !GetAtt SiteDistribution.DomainName
+  SiteUrl:
+    Value: !Sub 'https://${SiteDistribution.DomainName}/'
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  DistributionId:
+    Value: !Ref SiteDistribution
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  CognitoDomain:
+    Value: !Sub '${AWS::StackName}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com'
   BusinessDataTableName:
-    Condition: CreateDataTable
     Value: !Ref BusinessData
-  BusinessApiUrl:
-    Condition: EnableBusinessApi
-    Value: !Sub 'https://${PlatformApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api'
+  HealthUrl:
+    Value: !Sub 'https://${BetaApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod/health'

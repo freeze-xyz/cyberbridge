@@ -1,5 +1,18 @@
 version = 0.1
-
 [default.global.parameters]
 region = "ap-southeast-5"
-stack_name = "cyberbridge-phase-1"
+stack_name = "cyberbridge-beta"
+[default.build.parameters]
+template_file = "template.yaml"
+cached = false
+[default.validate.parameters]
+lint = true
+template_file = "template.yaml"
+[default.deploy.parameters]
+# Reference values for the sandbox beta. Pass SiteDomain explicitly on the second deployment.
+profile = "sandbox"
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+confirm_changeset = true
+fail_on_empty_changeset = false
+parameter_overrides = "EnableSyntheticAi=false AiInputRate=1 AiOutputRate=5"

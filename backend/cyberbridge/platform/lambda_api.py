@@ -2,9 +2,11 @@
 
 import base64
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from functools import lru_cache
 import hashlib
 import os
+import time
 from urllib.parse import urlsplit
 
 from ..config import PRIMARY_REGION
@@ -29,24 +31,54 @@ def configuration() -> tuple[str, str, str, str] | None:
     return issuer, audience, scope, table
 
 
-def identity(event: Mapping, issuer: str, audience: str, scope: str) -> str | None:
+def _claims_v2(event: Mapping) -> tuple[Mapping, object] | None:
     if event.get("version") != "2.0" or event.get("routeKey") != "ANY /api/{proxy+}":
         return None
-    context = _object(event.get("requestContext"))
-    authorizer = _object(context.get("authorizer"))
-    jwt = _object(authorizer.get("jwt"))
-    claims = _object(jwt.get("claims"))
+    jwt = _object(_object(_object(event.get("requestContext")).get("authorizer")).get("jwt"))
+    return _object(jwt.get("claims")), jwt.get("scopes")
+def _claims_rest(event: Mapping) -> tuple[Mapping, object] | None:
+    """Read the claims API Gateway placed after its Cognito user pool authorizer accepted an access token."""
+    if event.get("resource") != "/api/{proxy+}" or not isinstance(event.get("httpMethod"), str):
+        return None
+    claims = _object(_object(_object(event.get("requestContext")).get("authorizer")).get("claims"))
+    scope = claims.get("scope")
+    if claims.get("token_use") != "access" or not isinstance(scope, str):
+        return None
+    return claims, scope.split()
+def _expired(claims: Mapping) -> bool:
+    """Defense in depth. API Gateway already rejects expired tokens; skip claim formats we cannot read."""
+    value = claims.get("exp")
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = datetime.strptime(value, "%a %b %d %H:%M:%S UTC %Y").replace(tzinfo=UTC).timestamp()
+        except ValueError:
+            return False
+    return seconds <= time.time()
+def identity(event: Mapping, issuer: str, audience: str, scope: str) -> str | None:
+    found = _claims_v2(event) or _claims_rest(event)
+    if found is None:
+        return None
+    claims, scopes = found
     subject = claims.get("sub")
-    scopes = jwt.get("scopes")
     audience_claim = claims.get("aud", claims.get("client_id"))
     if (claims.get("iss") != issuer or not isinstance(subject, str) or not 1 <= len(subject) <= 255
-            or not subject.isprintable() or not isinstance(scopes, list) or scope not in scopes
+            or not subject.isprintable() or _expired(claims) or not isinstance(scopes, list) or scope not in scopes
             or not (audience_claim == audience or isinstance(audience_claim, list) and audience in audience_claim)):
         return None
     return f"actor-{hashlib.sha256(f'{issuer}\0{subject}'.encode()).hexdigest()[:56]}"
-
-
-@lru_cache(maxsize=1)
+def _request_line(event: Mapping) -> tuple[object, object]:
+    if event.get("version") == "2.0":
+        return event.get("rawPath"), _object(_object(event.get("requestContext")).get("http")).get("method")
+    return event.get("path"), event.get("httpMethod")
+def _content_type(event: Mapping) -> str:
+    for name, value in _object(event.get("headers")).items():
+        if isinstance(name, str) and name.lower() == "content-type" and isinstance(value, str):
+            return value
+    return ""@lru_cache(maxsize=1)
 def _production_platform(table: str) -> Platform:
     import boto3
     return Platform(DynamoStore(boto3.client("dynamodb", region_name=PRIMARY_REGION), table))
@@ -60,16 +92,14 @@ def _handle(event: Mapping) -> Response:
     actor = identity(event, issuer, audience, scope)
     if actor is None:
         return Response(401, {"error": "A valid workspace identity is required"})
-    path = event.get("rawPath")
-    http = _object(_object(event.get("requestContext")).get("http"))
-    method = http.get("method")
+    path, method = _request_line(event)
     if not isinstance(path, str) or len(path) > 160 or path.startswith("/api/dev/"):
         return Response(404, {"error": "This feature is unavailable"})
     if (method, path) == ("GET", "/api/session"):
         return Response(200, {"authenticated": True, "development": False})
     data = None
     if method in ("POST", "PUT", "PATCH", "DELETE"):
-        body = event.get("body", "")
+        body = event.get("body") or ""
         if not isinstance(body, str):
             raise HTTPError(400, "Invalid request body")
         if event.get("isBase64Encoded") is True:
@@ -83,9 +113,7 @@ def _handle(event: Mapping) -> Response:
             if len(body) > MAX_BODY:
                 raise HTTPError(413, "Request is too large")
             content = body.encode("utf-8")
-        headers = _object(event.get("headers"))
-        content_type = headers.get("content-type", "")
-        data = parse_body(content, content_type if isinstance(content_type, str) else "")
+        data = parse_body(content, _content_type(event))
     return dispatch(_production_platform(table), actor, method, path, data)
 
 

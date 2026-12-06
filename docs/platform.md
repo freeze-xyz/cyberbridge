@@ -22,7 +22,7 @@ Verify, Recover, website assessment, screenshot analysis, email and invoice veri
 
 ## Production integration checks
 
-- Configure and exercise a trusted Malaysia-approved issuer, test the real API Gateway JWT claim envelope and scope enforcement, and implement the production browser login and static hosting.
+- Configure and exercise a trusted Malaysia-approved issuer, test the real API Gateway JWT claim envelope and scope enforcement, and exercise the Phase 6 Cognito sign-in and CloudFront hosting in the sandbox (see `aws-beta.md`).
 - Test the DynamoDB adapter against a dedicated Malaysia sandbox after deployment is authorized. Phase 2 tests exercise a fake client and validate and build both SAM functions locally. No cloud end-to-end validation was performed.
 - Define production roles, audit event and retention policies, backup operations, membership revocation administration and incident intake before handling customer data.
 - Keep evidence uploads behind an encrypted quarantine and content inspection workflow. Keep live Bedrock disabled until residency and approved model routing are decided.

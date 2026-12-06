@@ -71,22 +71,66 @@ function themeButton() {
   return `<button type="button" class="icon-button" data-event="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon")}</button>`;
 }
 
-async function request(url, method = "GET", data) {
-  const session = state.session;
-  const options = {method, credentials:"same-origin", cache:"no-store"};
-  if (data !== undefined) {
-    options.headers = {"content-type":"application/json"};
-    options.body = JSON.stringify(data);
+const auth = cbAuthFactory.create({fetch:(...args) => fetch(...args), location, sessionStorage, crypto});
+let production = false;
+function endSession() {
+  auth.clear();
+  clearWorkspace({authenticated:false, development:false, production:true});
+  navigate("sign-in");
+}
+function authorized(accept, data) {
+  const options = {method:"GET", credentials:production ? "omit" : "same-origin", cache:"no-store", headers:{}};
+  if (accept) options.headers.accept = accept;
+  if (production) {
+    const token = auth.token();
+    if (!token) { endSession(); throw new Error("Your session has ended. Sign in again."); }
+    options.headers.authorization = `Bearer ${token}`;
   }
-  let response;
-  try { response = await fetch(url, options); } catch { throw new Error("Connection lost. Try again when the local server is running."); }
-  const result = await response.json().catch(() => ({}));
-  if (response.status === 401 && state.session === session && session?.development && session.authenticated && url !== "/api/dev/sign-in") {
+  if (data !== undefined) options.headers["content-type"] = "application/json";
+  return options;
+}
+async function send(url, options) {
+  try { return await fetch(url, options); } catch { throw new Error(production ? "Connection lost. Check your connection and try again." : "Connection lost. Try again when the local server is running."); }
+}
+function expired(response, session, url) {
+  if (response.status !== 401 || state.session !== session || !session?.authenticated) return;
+  if (production) endSession();
+  else if (session.development && url !== "/api/dev/sign-in") {
     clearWorkspace({...state.session, authenticated:false});
     navigate("sign-in");
   }
+}
+async function request(url, method = "GET", data) {
+  const session = state.session;
+  const options = {...authorized(null, data), method};
+  if (data !== undefined) options.body = JSON.stringify(data);
+  const response = await send(url, options);
+  const result = await response.json().catch(() => ({}));
+  expired(response, session, url);
   if (!response.ok) throw new Error(result.error || "This request could not be completed.");
   return result;
+}
+async function requestBlob(url) {
+  const session = state.session;
+  const response = await send(url, authorized("image/png"));
+  expired(response, session, url);
+  if (!response.ok) throw new Error("This file could not be loaded.");
+  return response.blob();
+}
+async function showFixture(image, category) {
+  const url = `/api/assistant/fixture/${category}`;
+  if (!production) { image.src = url; return; }
+  try {
+    const next = URL.createObjectURL(await requestBlob(url));
+    if (image.dataset.objectUrl) URL.revokeObjectURL(image.dataset.objectUrl);
+    image.dataset.objectUrl = next;
+    image.src = next;
+  } catch { image.removeAttribute("src"); }
+}
+function showFixtures() {
+  for (const image of document.querySelectorAll("img[data-assistant-fixture]")) {
+    if (production && !image.getAttribute("src")) showFixture(image, image.dataset.category);
+  }
 }
 
 function clearWorkspace(session) {
@@ -158,11 +202,13 @@ function authPage(route) {
     <p>You are signed in.</p><div>${link("dashboard","Continue to workspace")}</div></div></section>`;
   return `<section class="wrap auth"><div class="card stack"><span class="eyebrow">${registering ? "Get started" : "Welcome back"}</span>
     <h1>${registering ? "Set up a business workspace" : "Sign in to CyberBridge"}</h1>
-    ${live ? `<p class="notice">Local development mode. These are synthetic accounts for testing. Use made-up business information.</p>
+    ${production ? `<p class="notice">CyberBridge beta is invite-only. Use made-up business information only. Your administrator creates your account and sends a temporary password by email.</p>
+    <div><button class="button" data-event="cognito-sign-in">Sign in securely</button></div>`
+    : live ? `<p class="notice">Local development mode. These are synthetic accounts for testing. Use made-up business information.</p>
     <div>${Object.entries(state.session.accounts).map(([id,name]) => `<button class="button secondary account-button" data-event="sign-in" data-value="${esc(id)}">
     <span>${esc(name)}</span><span class="small muted">Continue as demo user</span></button>`).join("")}</div>`
     : `<p class="notice">${state.session ? "Sign-in requires a configured and approved identity provider." : "Checking sign-in availability…"}</p>`}
-    ${errorBox()}<p class="small muted">${registering ? 'Already using a workspace? <a href="#sign-in">Sign in</a>' : 'New to CyberBridge? <a href="#register">Set up a workspace</a>'}</p></div></section>`;
+    ${state.failure ? `<p class="error" role="alert">${esc(state.failure)}</p>` : ""}${errorBox()}<p class="small muted">${registering ? 'Already using a workspace? <a href="#sign-in">Sign in</a>' : 'New to CyberBridge? <a href="#register">Set up a workspace</a>'}</p></div></section>`;
 }
 
 function appShell(route, content) {
@@ -178,7 +224,7 @@ function appShell(route, content) {
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
     ${tag(state.session?.development ? "Local workspace" : "Business workspace", true)}</div>
-    <div class="inline">${themeButton()}${state.session?.development ? '<button class="button compact secondary" data-event="sign-out">Sign out</button>' : ""}</div></header>
+    <div class="inline">${themeButton()}${state.session?.development || production ? '<button class="button compact secondary" data-event="sign-out">Sign out</button>' : ""}</div></header>
     <main class="content" id="main-content" tabindex="-1">${notice ? `<p class="success" role="status">${esc(notice)}</p>` : ""}
     ${errorBox()}${content}</main></div></div>`;
 }
@@ -433,7 +479,7 @@ function secureEvidence() {
     <p>User-submitted · ${formatDate(item.recorded_at)}${item.status === "retained" ? ` · Expires ${formatDate(item.expires * 1000)}` : ""}</p>
     <p class="small muted">${item.finding_id ? "Linked to a finding" : "No linked finding"} · Pending human review</p></div>
     <div class="inline">${tag(labels[item.status])}${item.status === "retained" ?
-    `<a class="button secondary compact" href="/api/secure/evidence/${esc(item.id)}" download>Download PNG</a>
+    `<button class="button secondary compact" data-event="download-evidence" data-value="${esc(item.id)}">Download PNG</button>
     <a href="#assistant-capture-${esc(item.id)}">Open in Assistant</a>` : ""}
     ${item.status !== "deleted" && capture_available ? `<button class="button danger compact" data-event="delete-capture" data-value="${esc(item.id)}">Delete screenshot</button>` : ""}</div></article>`).join("");
   return `<div class="stack"><p class="notice">Use synthetic images only. Remove passwords, API keys, recovery codes, customer information and account identifiers. Screenshots are retained for seven days unless deleted sooner.</p>
@@ -496,6 +542,7 @@ function render(focus = false) {
       Object.hasOwn(pages,route) ? pages[route]() : dashboard();
     app.innerHTML = appShell(route,page);
   }
+  showFixtures();
   if (focus) document.querySelector("#main-content")?.focus({preventScroll:true});
 }
 
@@ -568,6 +615,16 @@ app.addEventListener("click", event => {
     state.menu = !state.menu;
     document.querySelector(".sidebar").classList.toggle("open",state.menu);
     button.setAttribute("aria-expanded",state.menu);
+  } else if (action === "cognito-sign-in") {
+    runIn(button.closest(".card"),button,() => auth.signIn());
+  } else if (action === "download-evidence") {
+    runIn(button.closest("main"),button,async () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await requestBlob(`/api/secure/evidence/${id}`));
+      link.download = "cyberbridge-evidence.png";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href),1000);
+    });
   } else if (action === "sign-in") {
     runIn(button.closest(".card"),button,async () => {
       await request("/api/dev/sign-in","POST",{account:id});
@@ -575,6 +632,8 @@ app.addEventListener("click", event => {
       try { await loadWorkspace(); } catch (error) { state.failure = error.message; }
       navigate(state.workspace ? "dashboard" : "onboarding");
     });
+  } else if (action === "sign-out" && production) {
+    auth.signOut();
   } else if (action === "sign-out") {
     runIn(app,button,async () => {
       await request("/api/dev/sign-out","POST",{});
@@ -720,13 +779,28 @@ document.querySelector(".skip").addEventListener("click",event => {
 });
 
 render();
+async function detectProduction() {
+  try {
+    const reply = await fetch("/config.json",{cache:"no-store",credentials:"omit"});
+    if (reply.ok && (reply.headers.get("content-type") || "").includes("json")) return auth.configure(await reply.json());
+  } catch { /* Without a valid production configuration the site uses the local development server. */ }
+  return false;
+}
 (async () => {
   try {
-    state.session = await request("/api/session");
+    production = await detectProduction();
+    if (production) {
+      const outcome = await auth.complete();
+      if (outcome === "failed") state.failure = "Sign-in did not complete. Try again.";
+      state.session = auth.signedIn ? await request("/api/session") : {authenticated:false, development:false, production:true};
+      if (outcome === "signed-in") navigate("dashboard");
+    } else {
+      state.session = await request("/api/session");
+    }
     if (state.session.authenticated) await loadWorkspace();
   } catch (error) {
     state.failure = error.message;
-    state.session ||= {authenticated:false, development:false};
+    state.session ||= {authenticated:false, development:false, production};
   }
   render();
 })();
