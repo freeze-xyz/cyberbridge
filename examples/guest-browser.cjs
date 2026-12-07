@@ -64,8 +64,10 @@ async function visitor(browser, address, viewport, label) {
   return {context, page, business, rendered, results};
 }
 (async () => {
-  const server = spawn(process.env.CB_PYTHON || "python", ["-B", path.join(root, "examples", "guest-e2e-server.py")], {cwd: root, windowsHide: true});
-  const address = await new Promise((resolve, reject) => {
+  // CB_SITE runs the same checks against a deployed site (rule-based scenarios only, never live AI).
+  const server = process.env.CB_SITE ? {kill() {}} :
+    spawn(process.env.CB_PYTHON || "python", ["-B", path.join(root, "examples", "guest-e2e-server.py")], {cwd: root, windowsHide: true});
+  const address = process.env.CB_SITE ? new URL(process.env.CB_SITE).origin : await new Promise((resolve, reject) => {
     server.stdout.on("data", chunk => { const url = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]; if (url) resolve(url); });
     server.once("exit", code => reject(new Error(`server exited ${code}`)));
   });
