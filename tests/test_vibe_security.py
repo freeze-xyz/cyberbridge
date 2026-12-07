@@ -224,6 +224,19 @@ class EvidenceAndValidation(Base):
         self.assertEqual("required", blocks["check_message"]["selected_by"])
         self.assertEqual("ai", blocks["triage_incident"]["selected_by"], "the model still coordinates further tools")
 
+    def test_a_prepared_action_claim_needs_a_real_card(self):
+        token = self.guest()
+        chat = self.conversation(token)
+        self.script.replies += [tools(("get_business_context", {})),
+                                say("Good progress. I have prepared an action to mark the first step as complete.")]
+        turn = self.turn(token, chat, "We shared a password and changed it", consent=True)[1]
+        self.assertEqual(("rule_based", {"passed": False, "rule": "unbacked_proposal"}), (turn["mode"], turn["validation"]))
+        self.script.replies += [tools(("propose_incident", {"exposures": ["credentials"], "symptoms": []})),
+                                say("I have prepared an action for you to confirm.")]
+        backed = self.turn(token, chat, "We shared a password", consent=True)[1]
+        self.assertEqual(("ai", {"passed": True}), (backed["mode"], backed["validation"]))
+        self.assertTrue(backed["action_cards"])
+
     def test_negated_uncertainty_passes_and_reason_codes_are_recorded(self):
         token = self.guest()
         chat = self.conversation(token)
