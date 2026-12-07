@@ -1,7 +1,11 @@
 "use strict";
 
 const app = document.querySelector("#app");
-const state = {session: null, workspace: null, setup: null, secure: null, response: null, assistant: newAssistant(), step: 0, onboarding: {}, asset: null, menu: false,
+let locale = "en";
+try { if (sessionStorage.getItem("cb-locale") === "ms") locale = "ms"; } catch { /* Use English by default. */ }
+const tr = (en, ms) => locale === "ms" ? ms : en;
+
+const state = {session: null, workspace: null, setup: null, secure: null, response: null, assistant: {...newAssistant(),locale}, step: 0, onboarding: {}, asset: null, menu: false,
   notice: "", failure: "", assessmentId: null, websiteId: null, captureId: null};
 const drawings = {
   shield:'<path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
@@ -15,6 +19,7 @@ const drawings = {
   assist:'<path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/>',
   moon:'<path d="M20.7 14a8.8 8.8 0 0 1-10.7-10.7A9 9 0 1 0 20.7 14Z"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2m-17-7 1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/>',
+  book:'<path d="M12 5c-2-2-5-2-9-1v15c4-1 7-1 9 1 2-2 5-2 9-1V4c-4-1-7-1-9 1Zm0 0v15"/>',
   report:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',
   arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
   chevron:'<path d="m9 6 6 6-6 6"/>',
@@ -27,21 +32,63 @@ const drawings = {
 const labels = {website:"Website", domain:"Domain", cloud_account:"Cloud account", email_service:"Email service",
   device:"Device", application:"Application", other:"Other", self_reported:"Self-reported", observed:"Observed",
   inferred:"Inferred", independently_verified:"Independently verified", open:"To do", in_progress:"In progress",
-  done:"Done", yes:"Yes", no:"No", unsure:"Not sure", informational:"Informational", critical:"Critical",
+  done:"Done", urgent:"Urgent", prompt:"Prompt review", yes:"Yes", no:"No", unsure:"Not sure", informational:"Informational", critical:"Critical",
   high:"High", medium:"Medium", low:"Low", contained:"Contained", closed:"Closed",
   not_applicable:"Not applicable", standard:"Standard", essential:"Essential", attention:"Review",
   unknown:"Unknown", verified_resolved:"Verified resolved", reopened:"Reopened",
   user_reported_resolved:"User-reported resolved", reassessment_required:"Reassessment required",
   retained:"Retained", deleted:"Deleted", expired:"Expired"};
 const priorityAdvice = {critical:"Act immediately",high:"Address soon",medium:"Plan a fix",
-  low:"Review when practical",informational:"For awareness"};
-const priorityTag = level => `<span class="tag priority priority-${esc(level)}" title="${esc(priorityAdvice[level] || "")}">${esc(labels[level] || level)}</span>`;
+  low:"Review when practical",informational:"For awareness",urgent:"Act now"};
+const malayLabels = {
+  Workspace:"Ruang kerja", Services:"Perkhidmatan", Preferences:"Keutamaan", Dashboard:"Papan pemuka",
+  "Digital Assets":"Aset Digital", "Action Center":"Pusat Tindakan", "Activity & incidents":"Aktiviti dan insiden",
+  Reports:"Laporan", "AI Assistant":"Pembantu AI", Settings:"Tetapan", "Knowledge library":"Pustaka pengetahuan",
+  "Business setup":"Persediaan perniagaan", "Business type":"Jenis perniagaan", "Business size":"Saiz perniagaan",
+  "Business email platform":"Platform e-mel perniagaan", "Cloud storage platform":"Platform storan awan",
+  "Employee accounts":"Akaun pekerja", "Backup practices":"Amalan sandaran", "Extra asset type":"Jenis aset tambahan",
+  "Business name":"Nama perniagaan", "Business website":"Laman web perniagaan", "Email platform":"Platform e-mel",
+  "Cloud storage":"Storan awan", "Security concerns":"Kebimbangan keselamatan", Retail:"Peruncitan",
+  "Food and beverage":"Makanan dan minuman", "Professional services":"Perkhidmatan profesional",
+  Manufacturing:"Pembuatan", "Healthcare and wellness":"Penjagaan kesihatan dan kesejahteraan",
+  Education:"Pendidikan", Technology:"Teknologi", "Just me":"Saya sahaja", "2–10 people":"2–10 orang",
+  "11–50 people":"11–50 orang", "51–200 people":"51–200 orang", "More than 200 people":"Lebih daripada 200 orang",
+  "Online marketplace":"Pasaran dalam talian", "Social media":"Media sosial", "Point of sale":"Tempat jualan",
+  "Business email":"E-mel perniagaan", "Accounting software":"Perisian perakaunan", "Hosted email":"E-mel dihoskan",
+  "Some shared accounts":"Beberapa akaun dikongsi", "Mostly shared accounts":"Kebanyakan akaun dikongsi",
+  "Regular and tested":"Berkala dan diuji", "Regular, restore untested":"Berkala, pemulihan belum diuji", Occasional:"Sekali-sekala",
+  "New business":"Perniagaan baharu", Website:"Laman web", Domain:"Domain", "Cloud account":"Akaun awan",
+  "Email service":"Perkhidmatan e-mel", Device:"Peranti", Application:"Aplikasi", Other:"Lain-lain",
+  None:"Tiada", Unsure:"Tidak pasti", "Not sure":"Tidak pasti", "Individual accounts":"Akaun individu",
+  "Shared accounts":"Akaun dikongsi", "Account takeover":"Pengambilalihan akaun", "Phishing and scams":"Pancingan data dan penipuan",
+  "Data loss":"Kehilangan data", "Customer data":"Data pelanggan", "Website security":"Keselamatan laman web",
+  "To do":"Belum bermula", "In progress":"Sedang dijalankan", Done:"Selesai", Contained:"Dikawal", Closed:"Ditutup",
+  Urgent:"Mendesak", High:"Tinggi", Medium:"Sederhana", Low:"Rendah", Critical:"Kritikal", Unknown:"Tidak diketahui",
+  Informational:"Makluman", Limited:"Terhad", Indicative:"Petunjuk", Moderate:"Sederhana", Elevated:"Meningkat",
+  "Prompt review":"Semak segera", "Self-reported":"Dilaporkan sendiri", Observed:"Diperhatikan", Inferred:"Disimpulkan",
+  Reopened:"Dibuka semula", "Reassessment required":"Penilaian semula diperlukan",
+  "Verified resolved":"Disahkan selesai", "User-reported resolved":"Dilaporkan selesai oleh pengguna",
+  "Act immediately":"Bertindak serta-merta", "Act now":"Bertindak sekarang", "Address soon":"Tangani segera",
+  "Plan a fix":"Rancang pembaikan", "Review when practical":"Semak apabila sesuai", "For awareness":"Untuk makluman",
+  "Understand your current practices":"Fahami amalan semasa", "Check before you trust":"Semak sebelum mempercayai",
+  "Respond and get back on track":"Bertindak balas dan pulihkan operasi", Light:"Cerah", Dark:"Gelap",
+  "Secure specialist":"Pakar Secure", "Verify specialist":"Pakar Verify", "Recover specialist":"Pakar Recover",
+  "What the evidence shows":"Apa yang ditunjukkan oleh bukti", "Business impact":"Kesan kepada perniagaan",
+  "How the risks connect":"Bagaimana risiko berkaitan", "Recommended next steps":"Langkah seterusnya yang disyorkan",
+  "Rule-based guidance":"Panduan berasaskan peraturan", "Limited evidence":"Bukti terhad",
+  "Insufficient evidence":"Bukti tidak mencukupi",
+};
+const localLabel = label => locale === "ms" && Object.hasOwn(malayLabels,label) ? malayLabels[label] : label;
+const localCode = key => localLabel(Object.hasOwn(labels,key) ? labels[key] :
+  String(key ?? "").replaceAll("_"," ").replace(/^./, letter => letter.toUpperCase()));
+
+const priorityTag = level => `<span class="tag priority priority-${esc(level)}" title="${esc(localLabel(priorityAdvice[level] || ""))}">${esc(localCode(level))}</span>`;
 const severityRank = {critical:0, high:1, medium:2, low:3, informational:4};
 const groups = [
   ["Workspace", [["dashboard","Dashboard","grid"],["assets","Digital Assets","assets"],["actions","Action Center","actions"],
     ["history","Activity & incidents","activity"],["reports","Reports","report"]]],
   ["Services", [["secure","Secure","shield"],["verify","Verify","verify"],["recover","Recover","recover"],
-    ["assistant","AI Assistant","assist"]]],
+    ["assistant","AI Assistant","assist"],["knowledge","Knowledge library","book"]]],
   ["Preferences", [["settings","Settings","settings"]]],
 ];
 const services = [
@@ -63,7 +110,7 @@ const link = (path, label, style = "") => `<a class="button ${style}" href="#${p
 const empty = message => `<p class="empty">${esc(message)}</p>`;
 const current = (actual, expected) => actual === expected ? ' aria-current="page"' : "";
 const errorBox = () => `<p class="error" role="alert" data-error></p>`;
-const formatDate = value => new Intl.DateTimeFormat("en-MY", {dateStyle:"medium", timeZone:"Asia/Kuala_Lumpur"}).format(new Date(value));
+const formatDate = value => new Intl.DateTimeFormat(locale === "ms" ? "ms-MY" : "en-MY", {dateStyle:"medium", timeZone:"Asia/Kuala_Lumpur"}).format(new Date(value));
 const path = () => location.hash.slice(1) || "home";
 const requestId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(value => value.toString(16).padStart(2, "0")).join("");
 
@@ -113,7 +160,12 @@ async function request(url, method = "GET", data) {
   const response = await send(url, options);
   const result = await response.json().catch(() => ({}));
   expired(response, session, url);
-  if (!response.ok) throw new Error(result.error || "This request could not be completed.");
+  if (!response.ok) {
+    const problem = new Error(typeof result.error === "string" ? result.error :
+      tr("This request could not be completed.","Permintaan ini tidak dapat diselesaikan."));
+    if (typeof result.field === "string") problem.field = result.field;
+    throw problem;
+  }
   return result;
 }
 async function requestBlob(url) {
@@ -141,7 +193,7 @@ function showFixtures() {
 
 function clearWorkspace(session) {
   Object.assign(state,{session,workspace:null,setup:null,secure:null,response:null,step:0,onboarding:{},asset:null,
-    assistant:newAssistant(),specialist:{},specialistScenario:null,assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
+    assistant:{...newAssistant(),locale},specialist:{},specialistInfo:null,specialistScenario:null,assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
 }
 
 async function loadWorkspace() {
@@ -154,7 +206,8 @@ async function loadWorkspace() {
   state.secure = secure?.secure || null;
   state.response = response?.response || null;
   state.assistant.config = assistantConfig;
-  state.specialistInfo = await request("/api/ai").catch(() => null);
+  const specialistInfo = await request("/api/ai").catch(() => null);
+  if (state.session === session) state.specialistInfo = specialistInfo;
 }
 
 function navigate(route) {
@@ -235,19 +288,19 @@ function authPage(route) {
 function appShell(route, content) {
   const workspace = state.workspace;
   const notice = state.notice;
-  const section = /^(secure|verify|recover|assistant)-/.exec(route)?.[1] || route;
+  const section = /^(secure|verify|recover|assistant|knowledge)-/.exec(route)?.[1] || route;
   const pageLabel = groups.flatMap(([,entries]) => entries).find(([href]) => href === section)?.[1] || "Business setup";
   state.notice = "";
   return `<div class="app-shell"><aside class="sidebar${state.menu ? " open" : ""}" id="workspace-menu">${brand()}
-    <div class="workspace-label">${tile("building")}<div><small>Business workspace</small><strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div></div>
-    <nav class="sidebar-nav" aria-label="Workspace">${groups.map(([heading, entries]) =>
-    `${heading ? `<span class="nav-caption">${heading}</span>` : ""}${entries.map(([href,label,graphic]) =>
-      `<a href="#${href}"${current(section,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
+    <div class="workspace-label">${tile("building")}<div><small>${tr("Business workspace","Ruang kerja perniagaan")}</small><strong>${esc(workspace?.profile.display_name || tr("Set up your business","Sediakan perniagaan anda"))}</strong></div></div>
+    <nav class="sidebar-nav" aria-label="${tr("Workspace","Ruang kerja")}">${groups.map(([heading, entries]) =>
+    `${heading ? `<span class="nav-caption">${localLabel(heading)}</span>` : ""}${entries.map(([href,label,graphic]) =>
+      `<a href="#${href}"${current(section,href)}>${icon(graphic)}${localLabel(label)}</a>`).join("")}`).join("")}</nav>
     <div class="sidebar-footer"><a href="#home">Website home ${icon("arrow")}</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
-    <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
-    <span class="app-crumb"><span>Workspace</span>${icon("chevron")}<strong>${esc(pageLabel)}</strong></span></div>
-    <div class="inline">${state.session?.development ? '<span class="tag local-label">Local demo</span>' : ""}${themeButton()}${state.session?.development || production ? '<button class="button compact secondary" data-event="sign-out">Sign out</button>' : ""}</div></header>
+    <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="${tr("Workspace navigation","Navigasi ruang kerja")}">${icon("menu")}</button>
+    <span class="app-crumb"><span>${tr("Workspace","Ruang kerja")}</span>${icon("chevron")}<strong>${esc(localLabel(pageLabel))}</strong></span></div>
+    <div class="inline">${state.session?.development ? '<span class="tag local-label">Local demo</span>' : ""}${themeButton()}${state.session?.development || production ? `<button class="button compact secondary" data-event="sign-out">${tr("Sign out","Log keluar")}</button>` : ""}</div></header>
     <main class="content" id="main-content" tabindex="-1">${notice ? `<p class="success" role="status">${esc(notice)}</p>` : ""}
     ${errorBox()}${content}</main></div></div>`;
 }
@@ -307,7 +360,8 @@ function dashboard() {
     <nav class="dashboard-services" aria-label="Service shortcuts">${services.map(([route,label,title,,graphic]) =>
       `<a class="card service-${route}" href="#${route}">${tile(graphic)}<span><strong>${label}</strong><small>${title}</small></span>${icon("chevron")}</a>`).join("")}</nav>
     <div class="dash-grid">
-    ${panel("Latest findings", findings.length ? findings.map(finding => record(finding.summary,
+    ${priorityPanel()}
+    ${panel(tr("Latest findings","Penemuan terkini"), findings.length ? findings.map(finding => record(finding.summary,
       labels[data.finding_statuses[finding.record_id]] || "From your latest questionnaire",
       priorityTag(finding.severity) + tag(labels[finding.provenance] || finding.provenance))).join("") :
       empty(latest ? "No open findings from the topics you reviewed." : "No assessment findings yet."),"secure-findings","View findings")}
@@ -321,7 +375,7 @@ function dashboard() {
     ${panel("Improvements", `<div class="group"><strong>Self-reported</strong>${data.improvements.self_reported.length ?
       data.improvements.self_reported.map(title => record(title,"Reported in your latest assessment")).join("") : empty("No changes reported between assessments yet.")}
       <strong>Independently verified</strong>${empty("No independently verified improvements recorded.")}</div>`)}
-    ${panel("Security report",empty("Explore a sample report with fictional findings and their evidence sources."),"reports","Open preview")}
+    ${panel(tr("Security report","Laporan keselamatan"),empty(tr("Generate a report of your current workspace and save a PDF from your browser.","Jana laporan ruang kerja semasa dan simpan PDF melalui pelayar anda.")),"reports",tr("Open reports","Buka laporan"))}
     </div></div>`;
 }
 
@@ -351,44 +405,50 @@ function history() {
     ${panel("Incidents",incidentHistory(30),"recover","Open Recover")}</div>`;
 }
 
-function select(name, options, value = "", label = name, required = true) {
-  return `<label class="field">${label}<select name="${name}" aria-label="${esc(label)}"${required ? " required" : ""}>
-    <option value="">Choose an option</option>${options.map(option => `<option value="${esc(option)}"${option === value ? " selected" : ""}>${esc(labels[option] || option)}</option>`).join("")}</select></label>`;
+function select(name, options, value = "", label = name, required = true, describedBy = "") {
+  return `<label class="field">${esc(localLabel(label))}<select name="${name}" aria-label="${esc(localLabel(label))}"${required ? " required" : ""}
+    ${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ""}>
+    <option value="">${tr("Choose an option","Pilih pilihan")}</option>${options.map(option => `<option value="${esc(option)}"${option === value ? " selected" : ""}>${esc(localCode(option))}</option>`).join("")}</select></label>`;
 }
 function checkboxes(name, values, stored = []) {
   return `<div class="check-grid">${values.map(value => `<label class="choice"><input type="checkbox" name="${name}"
-    value="${esc(value)}"${stored.includes(value) ? " checked" : ""}>${esc(value)}</label>`).join("")}</div>`;
+    value="${esc(value)}"${stored.includes(value) ? " checked" : ""}>${esc(localLabel(value))}</label>`).join("")}</div>`;
 }
 function onboarding() {
   const options = state.setup.onboarding;
   const draft = state.onboarding;
-  const steps = ["Business", "Your systems", "Security practices"];
-  const first = `<label class="field full">Business name<input required type="text" name="name" maxlength="120" value="${esc(draft.name)}" placeholder="e.g. Meranti Studio"></label>
+  const steps = [tr("Business","Perniagaan"),tr("Your systems","Sistem anda"),tr("Security practices","Amalan keselamatan")];
+  const first = `<label class="field full">${tr("Business name","Nama perniagaan")}<input required type="text" name="name" maxlength="120" value="${esc(draft.name)}" placeholder="e.g. Meranti Studio"></label>
     ${select("sector",options.sector,draft.sector,"Business type")}${select("size",options.size,draft.size,"Business size")}`;
-  const systems = `<fieldset class="field full"><legend>Which digital platforms do you use?</legend>
+  const systems = `<fieldset class="field full"><legend>${tr("Which digital platforms do you use?","Platform digital manakah yang anda gunakan?")}</legend>
     ${checkboxes("platforms",options.platforms,draft.platforms)}</fieldset>
-    <label class="field full${draft.platforms?.includes("Website") ? "" : " hidden"}" data-website>Business website
+    <label class="field full${draft.platforms?.includes("Website") ? "" : " hidden"}" data-website>${tr("Business website","Laman web perniagaan")}
     <input type="text" name="website" maxlength="261" value="${esc(draft.website)}" placeholder="example.my">
-    <small>Optional. Enter the hostname without a page or sign-in details.</small></label>
+    <small>${tr("Optional. Enter the hostname without a page or sign-in details.","Pilihan. Masukkan nama hos tanpa halaman atau maklumat log masuk.")}</small></label>
     ${select("email",options.email,draft.email,"Business email platform")}${select("cloud",options.cloud,draft.cloud,"Cloud storage platform")}`;
   const practices = `${select("accounts",options.accounts,draft.accounts,"Employee accounts")}${select("backups",options.backups,draft.backups,"Backup practices")}
-    <fieldset class="field full"><legend>What are you concerned about?</legend>${checkboxes("concerns",options.concerns,draft.concerns)}</fieldset>
-    <fieldset class="field full extra-asset" aria-describedby="extra-asset-hint">
-      <legend>Extra asset <span class="tag">Optional</span></legend>
-      <p class="small muted" id="extra-asset-hint">Leave both fields blank to skip. To add an asset, enter its name and choose its type.</p>
-      <div class="form-grid"><label class="field">Extra asset name (optional)<input type="text" maxlength="120" name="extra_label" value="${esc(draft.extraLabel)}" placeholder="e.g. Stockroom tablet" aria-describedby="extra-asset-hint"></label>
-      ${select("extra_kind",state.setup.asset_kinds,draft.extraKind,"Extra asset type",false)}</div>
+    <fieldset class="field full"><legend>${tr("What are you concerned about?","Apakah yang membimbangkan anda?")}</legend>${checkboxes("concerns",options.concerns,draft.concerns)}</fieldset>
+    <fieldset class="field full extra-asset" aria-describedby="extra-asset-hint extra-asset-error">
+      <legend>${tr("Extra asset","Aset tambahan")} ${tag(tr("Optional","Pilihan"))}</legend>
+      <p class="small muted" id="extra-asset-hint">${tr("Leave both fields blank to skip. To add an asset, enter its name and choose its type.",
+        "Biarkan kedua-dua medan kosong untuk melangkau. Untuk menambah aset, masukkan namanya dan pilih jenisnya.")}</p>
+      <p class="error" id="extra-asset-error" data-extra-error role="alert"></p>
+      <div class="form-grid"><div><label class="field">${tr("Extra asset name (optional)","Nama aset tambahan (pilihan)")}<input type="text" maxlength="120" name="extra_label"
+        value="${esc(draft.extraLabel)}" placeholder="${tr("e.g. Stockroom tablet","cth. Tablet stor")}" aria-describedby="extra-asset-hint extra-label-error"></label>
+        <p class="error" id="extra-label-error" data-extra-error role="alert"></p></div>
+      <div>${select("extra_kind",state.setup.asset_kinds,draft.extraKind,"Extra asset type",false,"extra-asset-hint extra-kind-error")}
+        <p class="error" id="extra-kind-error" data-extra-error role="alert"></p></div></div>
       <p class="small" role="status" data-extra-feedback></p>
-      <div><button type="button" class="button secondary compact" data-event="clear-extra-asset">Clear extra asset</button></div>
+      <div><button type="button" class="button secondary compact" data-event="clear-extra-asset">${tr("Clear extra asset","Kosongkan aset tambahan")}</button></div>
     </fieldset>
-    <p class="notice field full">Your website, email and storage choices can create your first asset records. You can add more devices or services after setup.</p>`;
-  return `<div class="form-page">${intro("Set up your business", "Add a few details about what your team uses. Leave passwords, access keys and recovery codes out of the workspace.")}
-    <form id="onboarding" class="card stack"><ol class="step-list" aria-label="Onboarding progress">${steps.map((step,index) =>
+    <p class="notice field full">${tr("Your website, email and storage choices can create your first asset records. You can add more devices or services after setup.","Pilihan laman web, e-mel dan storan boleh mencipta rekod aset pertama anda. Anda boleh menambah peranti atau perkhidmatan selepas persediaan.")}</p>`;
+  return `<div class="form-page stack">${intro(tr("Set up your business","Sediakan perniagaan anda"),tr("Add a few details about what your team uses. Leave passwords, access keys and recovery codes out of the workspace.","Masukkan butiran yang digunakan oleh pasukan anda. Jangan masukkan kata laluan, kunci akses atau kod pemulihan."))}
+    <form id="onboarding" class="card stack"><div class="onboarding-language">${languagePicker()}</div><ol class="step-list" aria-label="${tr("Onboarding progress","Kemajuan persediaan")}">${steps.map((step,index) =>
       `<li${index === state.step ? ' aria-current="step"' : ""}><span aria-hidden="true">${index < state.step ? icon("check") : index + 1}</span>${step}</li>`).join("")}</ol>
-    <header class="form-step"><p class="small muted">Step ${state.step + 1} of ${steps.length}</p><h2>${["About your business","What your team uses","How your team works"][state.step]}</h2></header>
+    <header class="form-step"><p class="small muted">${tr("Step","Langkah")} ${state.step + 1}/${steps.length}</p><h2>${[tr("About your business","Tentang perniagaan anda"),tr("What your team uses","Apa yang pasukan anda gunakan"),tr("How your team works","Cara pasukan anda bekerja")][state.step]}</h2></header>
     <div class="form-grid">${[first,systems,practices][state.step]}</div>
-    ${errorBox()}<div class="form-footer">${state.step ? '<button type="button" class="button secondary" data-event="previous">Back</button>' : ""}
-    <button type="submit" class="button">${state.step === 2 ? "Create workspace" : "Continue"}</button></div></form></div>`;
+    ${errorBox()}<div class="form-footer">${state.step ? `<button type="button" class="button secondary" data-event="previous">${tr("Back","Kembali")}</button>` : ""}
+    <button type="submit" class="button">${state.step === 2 ? tr("Create workspace","Cipta ruang kerja") : tr("Continue","Teruskan")}</button></div></form></div>`;
 }
 
 function assets() {
@@ -575,7 +635,8 @@ function actions() {
     ${metric("To do",counts.open,"Ready to start","actions")}
     ${metric("In progress",counts.in_progress,"Under way","activity")}
     ${metric("Done",counts.done,"Reported complete","check")}</div>
-    ${panel("Recommended actions",rows || empty("No actions recorded yet. Complete the Secure self-assessment to get recommendations from your answers."),"secure","Open assessment")}</div>`;
+    ${priorityPanel()}
+    ${panel(tr("Recommended actions","Tindakan disyorkan"),rows || empty("No actions recorded yet. Complete the Secure self-assessment to get recommendations from your answers."),"secure","Open assessment")}</div>`;
 }
 
 function settings() {
@@ -584,69 +645,197 @@ function settings() {
     ["Business website",details.website],["Email platform",details.email],["Cloud storage",details.cloud],
     ["Employee accounts",details.accounts],["Backup practices",details.backups],
     ["Security concerns",details.concerns?.join(", ")]];
-  return `${serviceIntro("Settings","Review your business details and choose how CyberBridge looks on this device.","settings")}
-    <div class="two-col">${panel("Business profile",`<dl class="details-list">${display.map(([title,value]) =>
-    `<dt>${title}</dt><dd>${esc(value || "Unspecified")}</dd>`).join("")}</dl>`)}
-    ${panel("Appearance",`<fieldset class="theme-picker"><legend>Display theme</legend>${[["light","sun","Light"],["dark","moon","Dark"]].map(([value,graphic,label]) =>
-      `<label class="choice">${icon(graphic)}<input type="radio" name="display-theme" value="${value}"${document.documentElement.dataset.theme === value ? " checked" : ""}>${label}</label>`).join("")}</fieldset>`)}</div>`;
+  return `${serviceIntro(tr("Settings","Tetapan"),tr("Review your business details and choose how CyberBridge looks on this device.",
+    "Semak butiran perniagaan dan pilih cara CyberBridge dipaparkan pada peranti ini."),"settings")}
+    <div class="two-col">${panel(tr("Business profile","Profil perniagaan"),`<dl class="details-list">${display.map(([title,value]) =>
+    `<dt>${localLabel(title)}</dt><dd>${esc(value || tr("Unspecified","Tidak dinyatakan"))}</dd>`).join("")}</dl>`)}
+    ${panel(tr("Appearance","Penampilan"),`<div class="stack">${languagePicker()}<fieldset class="theme-picker"><legend>${tr("Display theme","Tema paparan")}</legend>${[["light","sun","Light"],["dark","moon","Dark"]].map(([value,graphic,label]) =>
+      `<label class="choice">${icon(graphic)}<input type="radio" name="display-theme" value="${value}"${document.documentElement.dataset.theme === value ? " checked" : ""}>${localLabel(label)}</label>`).join("")}</fieldset></div>`)}</div>`;
 }
 
-// Presentation-only samples. These records never read from or write to the workspace.
-const receptionExamples = {
-  account:{label:"Help my staff protect their accounts",service:"Secure",route:"secure",graphic:"shield",
-    reply:"Start with the security self-assessment. Check whether each staff member has their own account and uses a second sign-in step."},
-  payment:{label:"A supplier asked us to pay a different account",service:"Verify",route:"verify-invoice",graphic:"verify",
-    reply:"Pause the payment. Confirm the request using a supplier number your business already trusts, then compare the invoice fields in Verify."},
-  lost:{label:"A staff member cannot access their business files",service:"Recover",route:"recover",graphic:"recover",
-    reply:"Start by noting which accounts and files are affected. Use Recover to create a checklist if you suspect a security incident."},
-};
-
-function receptionistResult(key) {
-  const example = Object.hasOwn(receptionExamples,key) ? receptionExamples[key] : receptionExamples.account;
-  return `<div class="preview-answer stack">${tile(example.graphic)}<h3>Suggested service: ${example.service}</h3>
-    <p>${example.reply}</p><div>${link(example.route,`Open ${example.service} ${icon("arrow")}`,"secondary")}</div></div>`;
+function assistantNavigation(route) {
+  return `<nav class="secure-nav" aria-label="${tr("Assistant navigation","Navigasi pembantu")}">
+    <a href="#assistant"${current(route,"assistant")}>${tr("AI Assistant","Pembantu AI")}</a>
+    <a href="#assistant-receptionist"${current(route,"assistant-receptionist")}>${tr("Receptionist","Penyambut tetamu")}</a>
+    <a href="#knowledge">${tr("Knowledge library","Pustaka pengetahuan")}</a></nav>`;
 }
 
-function receptionistPreview() {
-  return `${serviceIntro("Receptionist preview","See how the AI receptionist could guide your team to Secure, Verify or Recover.","assist")}
-    <nav class="secure-nav" aria-label="Assistant navigation"><a href="#assistant">AI Assistant</a>
-    <a href="#assistant-receptionist" aria-current="page">Receptionist preview</a></nav>
-    <p class="notice preview-notice"><strong>Synthetic preview.</strong> Choose a fictional request. The replies are prewritten and no AI service is called.</p>
-    <div class="two-col preview-columns">
-      <section class="card stack"><h2>Try an example</h2>
-      <label class="field" for="reception-example">Example request<select id="reception-example">
-      ${Object.entries(receptionExamples).map(([key,example]) => `<option value="${key}">${example.label}</option>`).join("")}</select></label>
-      <div id="reception-result" aria-live="polite">${receptionistResult("account")}</div></section>
-      <section class="card stack"><h2>Open a service directly</h2>
-      <p class="muted">You can open the tools from your workspace at any time.</p>
+function languagePicker() {
+  return `<label class="field language-picker">Language / Bahasa
+    <select name="workspace-locale"><option value="en"${locale === "en" ? " selected" : ""}>English</option>
+      <option value="ms"${locale === "ms" ? " selected" : ""}>Bahasa Malaysia</option></select></label>`;
+}
+
+function englishContent() {
+  return locale === "ms" ? '<p class="small muted">Sebahagian panduan daripada pelayan dipaparkan dalam bahasa Inggeris.</p>' : "";
+}
+
+function receptionistPage() {
+  return `${serviceIntro(tr("Receptionist","Penyambut tetamu"),
+    tr("Describe what happened so CyberBridge can suggest what to do next.","Terangkan apa yang berlaku supaya CyberBridge boleh mencadangkan langkah seterusnya."),"assist")}
+    ${assistantNavigation("assistant-receptionist")}
+    <div class="two-col intelligence-columns"><section class="card stack"><h2>${tr("How can we help?","Bagaimanakah kami boleh membantu?")}</h2>
+      <p class="notice">${tr("Keep passwords, recovery codes and customer details out of your message. CyberBridge uses rules to route your request and does not save it or send it to a model.",
+        "Jangan masukkan kata laluan, kod pemulihan atau maklumat pelanggan. CyberBridge menggunakan peraturan untuk mengarahkan permintaan anda tanpa menyimpan atau menghantarnya kepada model AI.")}</p>
+      <form id="receptionist-ask" class="stack">
+        <label class="field">${tr("What happened?","Apakah yang berlaku?")}<textarea name="message" rows="4" maxlength="600" autocomplete="off" required
+          placeholder="${tr("For example, a supplier asked us to pay a different bank account.","Contohnya, pembekal meminta kami membuat bayaran ke akaun bank yang lain.")}"></textarea></label>
+        ${errorBox()}<div><button class="button" type="submit">${tr("Get guidance","Dapatkan panduan")}</button></div>
+      </form><div id="reception-result" class="stack" aria-live="polite"></div></section>
+      <section class="card stack"><h2>${tr("Open a service directly","Buka perkhidmatan terus")}</h2>
       ${services.map(([route,label,title,,graphic]) => `<a class="route-row" href="#${route}">${tile(graphic)}
-      <span><strong>${label}</strong><small>${title}</small></span>${icon("chevron")}</a>`).join("")}
-      <a href="#reports">Preview example report</a></section></div>`;
+      <span><strong>${label}</strong><small>${localLabel(title)}</small></span>${icon("chevron")}</a>`).join("")}${languagePicker()}</section></div>`;
 }
 
-const exampleReport = {
-  name:"Melati Paperworks (fictional)",
-  findings:[
-    {title:"Some staff share a sign-in",level:"high",source:"self_reported",evidence:"Example questionnaire answer from the owner.",
-      action:"Give each staff member their own account and turn on two-step sign-in."},
-    {title:"Invoice payment details changed",level:"medium",source:"observed",evidence:"Example comparison of two fictional invoices.",
-      action:"Pause payment and confirm the change through a phone number you already trust."},
-    {title:"Recent backups may be hard to restore",level:"medium",source:"inferred",evidence:"Example reasoning from an unanswered restore-test question.",
-      action:"Test restoring a small file and record what happened."},
-  ],
+const receptionLabels = {
+  secure:["Start the security check","Mulakan semakan keselamatan"],"secure-findings":["Review your open findings","Semak penemuan terbuka"],
+  verify:["Review a message","Semak mesej"],"recover-new":["Report an incident","Laporkan insiden"],
+  services:["Choose a service","Pilih perkhidmatan"],
 };
 
-function reportPreview() {
-  return `${serviceIntro("Security report preview","Preview how findings, evidence and next steps could appear in a report.","report")}
-    <p class="notice preview-notice"><strong>Synthetic preview.</strong> Every record below is fictional. This preview uses no workspace data and creates no report files.</p>
-    <article class="card stack report-sheet" aria-labelledby="example-report-title">
-    <header class="report-heading"><div>${tag("Example report")}<h2 id="example-report-title">${exampleReport.name}</h2>
-      <p>Security summary</p></div>${tile("report")}</header>
-    <div class="report-rows">${exampleReport.findings.map(item => `<section class="report-item">
-      <div class="spread"><h3>${item.title}</h3><div class="inline">${priorityTag(item.level)}${tag(labels[item.source])}</div></div>
-      <p class="muted"><strong>Example evidence</strong> ${item.evidence}</p><p><strong>Next step</strong> ${item.action}</p>
-      </section>`).join("")}</div>
-    <p class="small muted">Independent verification requires a separate authorized review. This example contains no independently verified findings.</p></article>`;
+function receptionistResult(result) {
+  const page = result.next?.page;
+  const target = workspaceTarget(page);
+  const fallback = tr(...(receptionLabels[page] || ["Continue your open incident","Teruskan insiden terbuka"]));
+  const nextLabel = locale === "en" ? result.next?.label || fallback : fallback;
+  return `<div class="intelligence-answer stack">
+    ${result.urgent ? `<div class="urgent-guidance" tabindex="-1"><h3>${tr("Act now","Bertindak sekarang")}</h3>
+      <ol lang="en">${result.emergency.map(step => `<li>${esc(step)}</li>`).join("")}</ol>${englishContent()}</div>` : ""}
+    ${result.route ? `<h3>${tr("Suggested service","Perkhidmatan dicadangkan")}: ${esc(serviceName(result.route))}</h3>` : ""}
+    <p>${esc(result.reply)}</p>
+    ${target ? `<div>${link(target,esc(nextLabel) + icon("arrow"),"secondary")}</div>` : ""}
+    <p class="small muted">${esc(tr(
+      `${result.workspace.open_cases} open cases · ${result.workspace.open_findings} open findings · ${result.workspace.active_reviews} active reviews`,
+      `${result.workspace.open_cases} kes terbuka · ${result.workspace.open_findings} penemuan terbuka · ${result.workspace.active_reviews} semakan aktif`))}</p>
+    ${result.articles.length ? `<h3>${tr("Related guides","Panduan berkaitan")}</h3>${articleList(result.articles,locale)}` : ""}
+    </div>`;
+}
+
+function knowledgePage(route) {
+  const id = articleId(/^knowledge-(.+)$/.exec(route)?.[1]);
+  if (id) return `${serviceIntro(tr("Knowledge article","Artikel pengetahuan"),
+    tr("Practical cybersecurity steps and official references.","Langkah keselamatan siber praktikal dan rujukan rasmi."),"book")}
+    <p><a href="#knowledge">${tr("Back to knowledge library","Kembali ke pustaka pengetahuan")}</a></p>
+    <div class="stack knowledge-content" data-article="${id}" aria-busy="true"><p role="status">${tr("Loading article…","Memuatkan artikel…")}</p></div>`;
+  return `${serviceIntro(tr("Knowledge library","Pustaka pengetahuan"),tr(
+    "Find practical guides for protecting accounts, checking suspicious requests and responding to incidents.",
+    "Cari panduan praktikal untuk melindungi akaun, menyemak permintaan mencurigakan dan menangani insiden."),"book")}
+    <div class="stack"><section class="card stack"><h2>${tr("Search guides","Cari panduan")}</h2>
+    <form class="stack" id="knowledge-search"><div class="form-grid">
+      <label class="field">${tr("Search terms","Kata carian")}<input type="text" name="query" maxlength="200" autocomplete="off" required></label>
+      <label class="field">${tr("Service","Perkhidmatan")}<select name="module" aria-label="${tr("Service","Perkhidmatan")}">
+        <option value="">${tr("All services","Semua perkhidmatan")}</option>${services.map(([key,label]) =>
+          `<option value="${key}">${label}</option>`).join("")}</select></label>
+      </div>${errorBox()}<div><button class="button" type="submit">${tr("Search","Cari")}</button></div></form>
+      <div id="knowledge-matches" class="stack" aria-live="polite"></div></section>
+    <section class="card stack"><h2>${tr("Browse all guides","Lihat semua panduan")}</h2>
+      ${locale === "ms" ? '<p class="small muted">Senarai penuh dan langkah artikel tersedia dalam bahasa Inggeris. Gunakan carian untuk ringkasan dalam Bahasa Malaysia.</p>' : ""}
+      <div data-knowledge-library aria-busy="true"><p role="status">${tr("Loading guides…","Memuatkan panduan…")}</p></div></section></div>`;
+}
+
+function guideDetail(article) {
+  const translated = locale === "ms" ? articleTranslations.get(article.id) : null;
+  const summary = translated || article;
+  return `<article class="card stack"><div class="inline">${tag(serviceName(article.module))}
+    ${article.urgent ? tag(tr("Urgent guidance","Panduan segera")) : ""}</div>
+    <h2 lang="${translated ? "ms" : "en"}">${esc(summary.title)}</h2><p lang="${translated ? "ms" : "en"}">${esc(summary.summary)}</p>
+    <h3>${tr("Steps to take","Langkah yang perlu diambil")}</h3>${englishContent()}
+    ${textList(article.steps,"ol","en")}${article.references.length ? `<h3>${tr("Official references","Rujukan rasmi")}</h3>
+      ${officialReferences(article.references)}` : ""}
+    <div>${link(workspaceTarget(article.module),tr("Open service","Buka perkhidmatan"),"secondary")}</div></article>`;
+}
+
+async function hydrateWorkspaceTools() {
+  const library = app.querySelector("[data-knowledge-library],[data-article],[data-workspace-priorities]");
+  if (!library) return;
+  try {
+    let body;
+    if (library.hasAttribute("data-workspace-priorities")) {
+      const result = await request("/api/ai/explain","POST",{module:"secure"});
+      body = priorityList(result.priorities);
+    } else if (library.dataset.article) {
+      const {article} = await request(`/api/knowledge/${library.dataset.article}`);
+      body = guideDetail(article);
+    } else {
+      const {articles} = await request("/api/knowledge");
+      body = articleList(articles,"en");
+    }
+    if (library.isConnected) library.innerHTML = body;
+  } catch (error) {
+    if (library.isConnected) library.innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
+  } finally { library.removeAttribute("aria-busy"); }
+}
+
+function priorityPanel() {
+  return panel(tr("Ranked next actions","Tindakan mengikut keutamaan"),
+    `<div data-workspace-priorities aria-busy="true"><p role="status">${tr("Loading priorities…","Memuatkan keutamaan…")}</p></div>`);
+}
+
+function reportsPage() {
+  return `${serviceIntro(tr("Security report","Laporan keselamatan"),
+    tr("Generate a snapshot of your current findings, actions and incidents.","Jana ringkasan penemuan, tindakan dan insiden semasa."),"report")}
+    <section class="card stack report-controls"><form id="generate-report" class="stack">${languagePicker()}
+    ${errorBox()}<div class="inline"><button class="button" type="submit">${tr("Generate report","Jana laporan")}</button>
+      <button class="button secondary" type="button" data-event="print-report" hidden>${tr("Print / Save as PDF","Cetak / Simpan sebagai PDF")}</button></div></form>
+    <p class="small muted">${tr("Use your browser’s print dialog to save a PDF.","Gunakan dialog cetak pelayar untuk menyimpan PDF.")}</p></section>
+    <div id="report-content" class="stack" aria-live="polite"></div>`;
+}
+
+function reportCounts(summary) {
+  const coverage = summary.coverage;
+  const rows = [
+    [tr("Registered assets","Aset berdaftar"),summary.assets],
+    [tr("Assessment coverage","Liputan penilaian"),`${coverage.answered}/${coverage.total}`],
+    [tr("Open findings","Penemuan terbuka"),Object.entries(summary.open_findings).map(([key,value]) => `${localCode(key)}: ${value}`).join(" · ") || "0"],
+    [tr("Actions","Tindakan"),Object.entries(summary.actions).map(([key,value]) => `${localCode(key)}: ${value}`).join(" · ") || "0"],
+    [tr("Active Verify reviews","Semakan Verify aktif"),summary.active_reviews],
+    [tr("Incidents","Insiden"),Object.entries(summary.incidents).map(([key,value]) =>
+      `${key === "open" ? tr("Open","Terbuka") : localCode(key)}: ${value}`).join(" · ")],
+  ];
+  return `<dl class="report-counts">${rows.map(([key,value]) => `<div><dt>${key}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
+}
+
+function reportSection(title, rows, emptyMessage = tr("No records in this section.","Tiada rekod dalam bahagian ini.")) {
+  return `<section class="report-section stack"><h3>${title}</h3>${rows || empty(emptyMessage)}</section>`;
+}
+
+function reportWebsite(website) {
+  if (!website) return "";
+  const practice = website.target === "controlled_demonstration";
+  return reportSection(practice ? tr("Practice website assessment","Penilaian laman web latihan") : tr("Website assessment","Penilaian laman web"),
+    `<p class="notice" lang="en">${esc(website.label)}</p><p lang="en">${esc(website.statement)}</p>
+    <p>${tr("Score","Skor")}: ${esc(website.score)} · ${tr("Risk band","Tahap risiko")}: ${esc(localCode(website.band))}
+    · ${tr("Confidence","Keyakinan")}: ${esc(localCode(website.confidence))}</p>
+    ${website.findings.map(item => `<div class="report-item"><h4 lang="en">${esc(item.check)}</h4>
+      <div>${priorityTag(item.priority)} ${esc(item.owasp.join(", "))}</div><p lang="en">${esc(item.remediation)}</p></div>`).join("")}
+    ${website.comparison ? `<p>${tr("Change since last check","Perubahan sejak semakan terdahulu")}:
+      ${esc(website.comparison.score_change)} · ${esc(website.comparison.resolved.length)} ${tr("resolved","diselesaikan")} ·
+      ${esc(website.comparison.persisting.length)} ${tr("still present","masih ada")} · ${esc(website.comparison.new.length)} ${tr("new","baharu")}</p>` : ""}`);
+}
+
+function reportDocument(data) {
+  const {report,summary,priorities,connections,secure,improvements,website,verify,recover,articles} = data;
+  return `<article class="card stack report-sheet" aria-labelledby="report-title">
+    <header class="report-heading"><div><h2 id="report-title">${esc(report.business)}</h2><p>${esc(report.sector)} · ${formatDate(report.generated_at)}</p>
+      <p class="small">${tr("Security report","Laporan keselamatan")} · v${esc(report.version)}</p></div>${tile("report")}</header>
+    <div class="report-body stack"><p class="notice" lang="en">${esc(report.disclaimer)}</p>${englishContent()}
+    ${reportSection(tr("Workspace summary","Ringkasan ruang kerja"),reportCounts(summary))}
+    ${reportSection(tr("Ranked next actions","Tindakan mengikut keutamaan"),priorityList(priorities))}
+    ${reportSection(tr("Connections across services","Perkaitan antara perkhidmatan"),connectionList(connections,articles))}
+    ${reportSection(tr("Secure findings","Penemuan Secure"),secure.map(item => `<div class="report-item">
+      <h4 lang="en">${esc(item.title)}</h4><div class="inline">${priorityTag(item.priority)}${tag(localCode(item.status))}${tag(sourceLabel(item.provenance))}</div>
+      ${item.asset ? `<p>${tr("Asset","Aset")}: ${esc(item.asset)}</p>` : ""}
+      ${textList(item.steps,"ol","en")}<p lang="en">${esc(item.confirm)}</p></div>`).join(""))}
+    ${reportSection(tr("Self-reported improvements","Penambahbaikan dilaporkan sendiri"),textList(improvements.self_reported,"ul","en"))}
+    ${reportWebsite(website)}
+    ${reportSection(tr("Verify reviews","Semakan Verify"),verify.map(item => `<div class="report-item"><h4>${esc(item.label)}</h4>
+      <p>${formatDate(item.recorded_at)} · ${esc(sourceLabel(item.provenance))}</p>${textList(item.indicators,"ul","en")}</div>`).join(""))}
+    ${reportSection(tr("Recover incidents","Insiden Recover"),recover.map(item => `<div class="report-item"><h4>${esc(item.title)}</h4>
+      <div class="inline">${tag(item.status === "open" ? tr("Open","Terbuka") : localCode(item.status))}${tag(localCode(item.urgency))}${tag(sourceLabel("user_reported"))}</div>
+      <p lang="en">${esc(item.next_action)}</p><p>${tr("Steps completed","Langkah selesai")}: ${esc(item.progress.done)}/${esc(item.progress.total)}</p>
+      ${officialReferences(item.reporting)}</div>`).join(""))}
+    ${reportSection(tr("Related guides","Panduan berkaitan"),articles.length ? articleList(articles,report.locale) : "")}
+    </div></article>`;
 }
 
 function render(focus = false) {
@@ -662,17 +851,21 @@ function render(focus = false) {
   } else if (!state.workspace) {
     app.innerHTML = appShell("onboarding",onboarding());
   } else {
-    const pages = {dashboard, assets, secure, actions, settings, history, reports:reportPreview};
+    const pages = {dashboard, assets, secure, actions, settings, history, reports:reportsPage};
     const page = route === "verify" || route.startsWith("verify-") ? verifyPage(route) :
       route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
-      route === "assistant-receptionist" ? receptionistPreview() :
+      route === "assistant-receptionist" ? receptionistPage() :
+      route === "knowledge" || route.startsWith("knowledge-") ? knowledgePage(route) :
       route === "assistant" || route.startsWith("assistant-") ? assistantPage(route) :
       Object.hasOwn(pages,route) ? pages[route]() : dashboard();
     app.innerHTML = appShell(route,page);
   }
+  document.documentElement.lang = locale === "ms" ? "ms-MY" : "en-MY";
+  document.querySelector(".skip").textContent = tr("Skip to content","Langkau ke kandungan");
   const title = app.querySelector("main h1")?.textContent;
   document.title = title && route !== "home" ? `${title} | CyberBridge` : "CyberBridge";
   showFixtures();
+  hydrateWorkspaceTools();
   refreshExtraAsset(app.querySelector("#onboarding"));
   if (focus) document.querySelector("#main-content")?.focus({preventScroll:true});
 }
@@ -680,7 +873,11 @@ function render(focus = false) {
 function captureOnboarding(form) {
   const data = new FormData(form);
   const draft = state.onboarding;
-  if (state.step === 0) Object.assign(draft,Object.fromEntries(data));
+  if (state.step === 0) {
+    draft.name = data.get("name");
+    draft.sector = data.get("sector");
+    draft.size = data.get("size");
+  }
   if (state.step === 1) {
     draft.platforms = data.getAll("platforms");
     draft.website = draft.platforms.includes("Website") ? data.get("website") : "";
@@ -704,9 +901,42 @@ function refreshExtraAsset(form) {
   const hasKind = Boolean(kind.value);
   name.required = hasKind;
   kind.required = hasName;
-  name.setCustomValidity(!hasName && (hasKind || name.value) ? "Enter an asset name or clear the extra asset fields." : "");
-  form.querySelector("[data-extra-feedback]").textContent = hasName === hasKind
-    ? "" : hasName ? "Choose an asset type, or clear the extra asset." : "Enter an asset name, or clear the extra asset.";
+  name.setCustomValidity(!hasName && hasKind ? tr("Enter an asset name or clear the extra asset fields.",
+    "Masukkan nama aset atau kosongkan medan aset tambahan.") : "");
+  form.querySelector("[data-extra-feedback]").textContent = hasName === hasKind ? "" : hasName
+    ? tr("Choose an asset type, or clear the extra asset.","Pilih jenis aset atau kosongkan aset tambahan.")
+    : tr("Enter an asset name, or clear the extra asset.","Masukkan nama aset atau kosongkan aset tambahan.");
+}
+
+function clearExtraErrors(form) {
+  for (const error of form.querySelectorAll("[data-extra-error]")) error.textContent = "";
+  for (const name of ["extra_label","extra_kind"]) form.elements[name]?.removeAttribute("aria-invalid");
+}
+
+function showExtraError(form, problem) {
+  const ids = {extra_label:"extra-label-error",extra_kind:"extra-kind-error",extra_asset:"extra-asset-error"};
+  if (!Object.hasOwn(ids,problem.field)) return false;
+  const error = form.querySelector(`#${ids[problem.field]}`);
+  if (!error) return false;
+  error.textContent = problem.message;
+  error.lang = "en";
+  const field = form.elements[problem.field] || form.elements.extra_label;
+  if (field) {
+    field.setAttribute("aria-invalid","true");
+    field.focus();
+  }
+  return true;
+}
+
+function setLanguage(value, source) {
+  if (!["en","ms"].includes(value) || value === locale) return;
+  const form = app.querySelector("#onboarding");
+  if (form) captureOnboarding(form);
+  locale = value;
+  state.assistant.locale = value;
+  try { sessionStorage.setItem("cb-locale", value); } catch { /* The choice still applies for this visit. */ }
+  render();
+  app.querySelector(`[name="${source}"]`)?.focus();
 }
 
 function setDisplayTheme(value) {
@@ -742,6 +972,7 @@ async function mutation(url, method, data, message) {
   ]);
   if (state.session !== session) throw new Error("Workspace session changed");
   state.workspace = response.workspace;
+  state.specialist = {};
   state.secure = secureUpdate;
   state.response = responseUpdate;
   state.notice = message;
@@ -777,13 +1008,21 @@ app.addEventListener("click", event => {
     const form = button.closest("form");
     form.elements.extra_label.value = "";
     form.elements.extra_kind.value = "";
+    clearExtraErrors(form);
     refreshExtraAsset(form);
-    form.querySelector("[data-extra-feedback]").textContent = "Extra asset cleared. You can continue without it.";
+    form.querySelector("[data-extra-feedback]").textContent = tr("Extra asset cleared. You can continue without it.",
+      "Aset tambahan dikosongkan. Anda boleh meneruskan tanpa aset itu.");
   } else if (action === "specialist-explain") {
     runIn(button.closest(".card"),button,async () => {
-      state.specialist = {...state.specialist, [id]: await request("/api/ai/explain","POST",{module:id})};
+      const workspace = state.workspace;
+      const result = await request("/api/ai/explain","POST",{module:id});
+      if (!button.isConnected || workspace !== state.workspace) return;
+      state.specialist = {...state.specialist,[id]:result};
       render();
+      app.querySelector("[data-specialist-result][tabindex]")?.focus();
     });
+  } else if (action === "print-report") {
+    if (document.querySelector("#report-content .report-sheet") && !button.hidden) window.print();
   } else if (action === "cognito-sign-in") {
     runIn(button.closest(".card"),button,() => auth.signIn());
   } else if (action === "download-evidence") {
@@ -840,11 +1079,15 @@ app.addEventListener("click", event => {
 
 app.addEventListener("change", event => {
   const field = event.target;
-  if (field.name === "extra_kind") refreshExtraAsset(field.form);
-  if (field.name === "display-theme" && ["light","dark"].includes(field.value)) setDisplayTheme(field.value);
-  if (field.id === "reception-example") {
-    app.querySelector("#reception-result").innerHTML = receptionistResult(field.value);
+  if (field.name === "extra_kind") {
+    clearExtraErrors(field.form);
+    refreshExtraAsset(field.form);
   }
+  if (["workspace-locale","assistant-locale"].includes(field.name)) {
+    setLanguage(field.value,field.name);
+    return;
+  }
+  if (field.name === "display-theme" && ["light","dark"].includes(field.value)) setDisplayTheme(field.value);
   changeAssistant(field);
   if (field.form?.id === "incident-report" && ["category","symptoms","exposures"].includes(field.name)) {
     updateImmediateGuidance(field.form);
@@ -862,7 +1105,10 @@ app.addEventListener("change", event => {
 });
 
 app.addEventListener("input", event => {
-  if (event.target.name === "extra_label") refreshExtraAsset(event.target.form);
+  if (event.target.name === "extra_label") {
+    clearExtraErrors(event.target.form);
+    refreshExtraAsset(event.target.form);
+  }
 });
 
 app.addEventListener("keydown", event => {
@@ -885,6 +1131,53 @@ app.addEventListener("submit", event => {
   if (form.dataset.assistantBusy) return;
   const data = Object.fromEntries(new FormData(form));
   runIn(form,event.submitter,async () => {
+    if (form.id === "receptionist-ask") {
+      const output = app.querySelector("#reception-result");
+      output.textContent = tr("Finding the next step…","Mencari langkah seterusnya…");
+      try {
+        const reply = await request("/api/receptionist","POST",{message:data.message.trim(),locale});
+        if (!form.isConnected) return;
+        form.reset();
+        output.innerHTML = receptionistResult(reply);
+        output.querySelector(".urgent-guidance")?.focus();
+      } catch (error) {
+        output.textContent = "";
+        throw error;
+      }
+      return;
+    }
+    if (form.id === "knowledge-search") {
+      const output = app.querySelector("#knowledge-matches");
+      output.textContent = tr("Searching…","Mencari…");
+      try {
+        const {articles} = await request("/api/knowledge/search","POST",{
+          query:data.query.trim(),locale,...(data.module ? {module:data.module} : {}),
+        });
+        if (!form.isConnected) return;
+        output.innerHTML = articles.length ? articleList(articles,locale) :
+          empty(tr("No matching guides. Try another term.","Tiada panduan sepadan. Cuba kata carian lain."));
+      } catch (error) {
+        output.textContent = "";
+        throw error;
+      }
+      return;
+    }
+    if (form.id === "generate-report") {
+      const output = app.querySelector("#report-content");
+      const print = form.querySelector('[data-event="print-report"]');
+      print.hidden = true;
+      output.textContent = tr("Generating report…","Menjana laporan…");
+      try {
+        const result = await request("/api/reports/summary","POST",{locale});
+        if (!form.isConnected) return;
+        output.innerHTML = reportDocument(result);
+        print.hidden = false;
+      } catch (error) {
+        output.textContent = "";
+        throw error;
+      }
+      return;
+    }
     if (form.id === "specialist-scenario") {
       const body = {scenario:data.scenario, mode: data.approved === "on" ? "live_synthetic" : "rule_based"};
       if (body.mode === "live_synthetic") Object.assign(body,{request_id:requestId(), approved:true});
@@ -903,10 +1196,21 @@ app.addEventListener("submit", event => {
         return;
       }
       const {extraLabel,extraKind,...profile} = state.onboarding;
-      const label = extraLabel.trim();
-      const assets = label && extraKind ? [{label,kind:extraKind}] : [];
-      await mutation("/api/onboarding","POST",{...profile,assets},"Business workspace created.");
-      navigate("dashboard");
+      const onboardingSession = state.session;
+      const onboardingRoute = path();
+      clearExtraErrors(form);
+      try {
+        await mutation("/api/onboarding","POST",{...profile,assets:[{label:extraLabel,kind:extraKind}]},
+          tr("Business workspace created.","Ruang kerja perniagaan dicipta."));
+      } catch (error) {
+        if (!showExtraError(form,error)) throw error;
+        return;
+      }
+      const info = await request("/api/ai").catch(() => null);
+      if (state.session === onboardingSession) {
+        state.specialistInfo = info;
+        if (path() === onboardingRoute) navigate("dashboard");
+      }
     } else if (form.id === "asset-form") {
       if (!["website","domain"].includes(data.kind)) delete data.locator;
       const existing = state.asset.record_id;

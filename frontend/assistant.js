@@ -94,8 +94,7 @@ function assistantPage(route) {
     `<option value="${key}"${key === category ? " selected" : ""}>${label[locale === "ms" ? 1 : 0]}</option>`).join("");
   const image = `<img data-assistant-fixture data-category="${category}"${production ? "" : ` src="/api/assistant/fixture/${category}"`} width="400" height="132" alt="${t.category}">`;
   return `<div class="assistant-page stack" lang="${locale}">${serviceIntro(t.title,t.intro,"assist")}
-    <nav class="secure-nav" aria-label="Assistant navigation"><a href="#assistant" aria-current="page">${t.title}</a>
-    <a href="#assistant-receptionist">${locale === "ms" ? "Pratonton penyambut tetamu" : "Receptionist preview"}</a></nav>
+    ${assistantNavigation("assistant")}
     <div class="assistant-bar inline"><div class="inline">${tag(t.offline,true)}${tag(live ? t.live : t.disabled,live)}</div>
     <label class="inline">Language / Bahasa<select name="assistant-locale"><option value="en"${locale === "en" ? " selected" : ""}>English</option>
       <option value="ms"${locale === "ms" ? " selected" : ""}>Bahasa Malaysia</option></select></label></div>
@@ -191,11 +190,6 @@ async function submitAssistant(form,data,button) {
 }
 
 function changeAssistant(field) {
-  if (field.name === "assistant-locale") {
-    state.assistant.locale = field.value;
-    render();
-    document.querySelector("[name=assistant-locale]")?.focus();
-  }
   if (field.form?.id === "assistant-image" && field.name === "category") {
     state.assistant.category = field.value;
     state.assistant.screenshot = null;

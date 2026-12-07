@@ -1,6 +1,7 @@
 "use strict";
 
 // CB_PLAYWRIGHT_MODULE may point to a local playwright-core installation.
+// CB_UI_REPO can point to a staging directory with the Phase 10 backend and this frontend.
 const assert = require("node:assert/strict");
 const {spawn} = require("node:child_process");
 const {mkdtemp, mkdir, rm} = require("node:fs/promises");
@@ -12,11 +13,11 @@ const baseline = process.env.CB_UI_BASELINE === "1";
 const backend = path.join(process.env.CB_UI_REPO || path.resolve(__dirname,".."),"backend");
 const output = process.env.CB_BROWSER_OUTPUT;
 const sizes = {desktop:{width:1440,height:1000},mobile:{width:390,height:844}};
-const fixtureName = "Fictional Melati Retail";
+const businessName = device => device === "desktop" ? "Fictional Melati Retail" : "Fictional Sena Retail";
 const pages = [
-  ["dashboard",fixtureName], ["secure","Business security self-assessment"], ["verify","Verify"],
+  ["dashboard",null], ["secure","Business security self-assessment"], ["verify","Verify"],
   ["recover","Recover"], ["assistant","AI Assistant"], ["assets","Digital Assets"], ["actions","Action Center"],
-  ["settings","Settings"], ["assistant-receptionist","Receptionist preview"], ["reports","Security report preview"],
+  ["settings","Settings"], ["assistant-receptionist","Receptionist"], ["reports","Security report"], ["knowledge","Knowledge library"],
 ];
 const button = (page,name) => page.getByRole("button",{name,exact:true}).first();
 const heading = (page,name) => page.getByRole("heading",{name,exact:true}).first().waitFor();
@@ -51,7 +52,7 @@ async function startServer(database) {
 async function capture(page,device,name) {
   await checkWidth(page,`${device} ${name}`);
   if (output) await page.screenshot({path:path.join(output,`${device}-${name}.png`),animations:"disabled",
-    fullPage:["landing","reports"].includes(name)});
+    fullPage:["landing","reports","report-ms"].includes(name)});
 }
 
 async function checkWidth(page,label) {
@@ -62,7 +63,7 @@ async function onboard(page,address,device,writes) {
   await page.goto(`${address}/#sign-in`);
   await page.getByRole("button",{name:new RegExp(device === "desktop" ? "Meranti Studio" : "Selat Trading")}).first().click();
   await heading(page,"Set up your business");
-  await page.getByLabel("Business name").fill(fixtureName);
+  await page.getByLabel("Business name").fill(businessName(device));
   await page.getByLabel("Business type").selectOption("Retail");
   await page.getByLabel("Business size").selectOption({label:"2–10 people"});
   await button(page,"Continue").click();
@@ -102,10 +103,21 @@ async function onboard(page,address,device,writes) {
   } else if (baseline) {
     await name.fill("");
   }
+  if (!baseline && device === "desktop") {
+    // Send one incomplete pair to the real server, bypassing native validation for this case.
+    await page.route("**/api/onboarding", route => {
+      const payload = route.request().postDataJSON();
+      return route.continue({postData:JSON.stringify({...payload,assets:[{label:"Fictional checkout tablet",kind:""}]})});
+    },{times:1});
+    await button(page,"Create workspace").click();
+    await page.locator("#extra-kind-error").getByText(/Choose a type for the extra asset/).waitFor();
+    assert.equal(await kind.getAttribute("aria-invalid"),"true");
+    assert.equal(await kind.evaluate(field => field === document.activeElement),true);
+  }
   await button(page,"Create workspace").click();
-  await heading(page,fixtureName);
-  if (!baseline) assert.deepEqual(writes.map(body => body.assets),device === "desktop" ?
-    [[{label:"Fictional checkout tablet",kind:"device"}]] : [[]]);
+  await heading(page,businessName(device));
+  if (!baseline) assert.deepEqual(writes.at(-1).assets,device === "desktop" ?
+    [{label:"Fictional checkout tablet",kind:"device"}] : [{label:"",kind:""}]);
 }
 
 async function makeFinding(page,address) {
@@ -139,11 +151,132 @@ async function checkContrast(page) {
   for (const [label,ratio] of samples) assert.ok(ratio >= 4.5,`${label} contrast is ${ratio.toFixed(2)}:1`);
 }
 
+async function exerciseIntelligence(page,address,device) {
+  await page.goto(`${address}/#assistant-receptionist`);
+  await heading(page,"Receptionist");
+  const rawMessage = "We already paid RM5000 to a new supplier account. Fictional marker 7QT";
+  await page.getByLabel("What happened?").fill(rawMessage);
+  await button(page,"Get guidance").click();
+  await heading(page,"Act now");
+  assert.equal(await page.locator(".urgent-guidance").evaluate(block => block === document.activeElement),true);
+  const result = page.locator("#reception-result");
+  assert.match(await result.textContent(),/997/);
+  assert.doesNotMatch(await result.textContent(),/Fictional marker 7QT/);
+  assert.equal(await page.getByLabel("What happened?").inputValue(),"");
+  assert.equal(await result.locator("h3").first().textContent(),"Act now");
+  assert.equal(await result.getByRole("link",{name:"Report an incident"}).getAttribute("href"),"#recover-new");
+  await capture(page,device,"receptionist-urgent");
+  await page.getByLabel("Language / Bahasa").selectOption("ms");
+  await heading(page,"Penyambut tetamu");
+  await page.getByLabel("Apakah yang berlaku?").fill("Akaun e-mel kami telah digodam");
+  await button(page,"Dapatkan panduan").click();
+  await heading(page,"Bertindak sekarang");
+  assert.match(await result.textContent(),/mendesak/);
+
+  await page.goto(`${address}/#knowledge`);
+  await heading(page,"Pustaka pengetahuan");
+  await page.getByRole("link",{name:"Turn on a second sign-in step",exact:true}).waitFor();
+  await page.getByLabel("Kata carian").fill("backup restore");
+  await page.getByLabel("Perkhidmatan",{exact:true}).selectOption("secure");
+  await button(page,"Cari").click();
+  const match = page.locator("#knowledge-matches").getByRole("link",{name:"Buat sandaran dan uji pemulihan"});
+  await match.click();
+  await heading(page,"Buat sandaran dan uji pemulihan");
+  await heading(page,"Langkah yang perlu diambil");
+  assert.equal(await page.locator("article ol").getAttribute("lang"),"en");
+  await page.reload();
+  assert.equal(await page.locator("html").getAttribute("lang"),"ms-MY");
+  await page.goto(`${address}/#settings`);
+  await heading(page,"Tetapan");
+  await page.getByLabel("Language / Bahasa").selectOption("en");
+  await page.goto(`${address}/#knowledge-mfa-basics`);
+  await heading(page,"Turn on a second sign-in step");
+  const reference = page.locator("article a[target='_blank']").first();
+  assert.equal(await reference.getAttribute("rel"),"noopener noreferrer");
+  assert.match(await reference.getAttribute("href"),/^https:\/\/(?:knowledge\.workspace\.google\.com|learn\.microsoft\.com)\//);
+}
+
+async function createLinkedRecords(page,address) {
+  await page.goto(`${address}/#verify`);
+  await page.getByLabel("Sender address").fill("synthetic@relay.example");
+  await page.getByLabel("Message content").fill("Privacy marker 9PT: please share your OTP.");
+  await page.getByRole("checkbox",{name:"Google Workspace",exact:true}).check();
+  await button(page,"Review and save").click();
+  await heading(page,"For your business");
+  await page.getByRole("link",{name:"Report exposure in Recover",exact:true}).click();
+  await page.getByRole("checkbox",{name:"Sign-in details were shared",exact:true}).check();
+  await page.getByRole("checkbox",{name:/My business is reporting/}).check();
+  await button(page,"Create incident plan").click();
+  await heading(page,"Recovery checklist");
+  await page.goto(`${address}/#secure`);
+  await button(page,"Explain my records").click();
+  const explanation = page.locator("[data-specialist-result]");
+  await explanation.getByRole("heading",{name:"Connections across services"}).waitFor();
+  const connection = explanation.locator(".connection-item").filter({hasText:/Requests for sign-in details/});
+  assert.match(await connection.textContent(),/Self-reported/);
+  assert.match(await connection.textContent(),/Observed/);
+  assert.match(await connection.textContent(),/Reported by your business/);
+  const first = explanation.locator(".ranked-list > li").first();
+  assert.match(await first.textContent(),/Contain:/);
+  assert.match(await first.getByRole("link",{name:"Open next step"}).getAttribute("href"),/^#recover-case-incident-/);
+  await page.goto(`${address}/#actions`);
+  await page.getByText("An open incident was reported.",{exact:true}).waitFor();
+  await page.goto(`${address}/#secure-website`);
+  await heading(page,"Check the demonstration website");
+  await page.getByRole("checkbox",{name:/I authorize a read-only check/}).check();
+  await button(page,"Run website check").click();
+  await page.getByText("Demonstration observations saved.",{exact:true}).waitFor();
+  await page.goto(`${address}/#assistant`);
+  await heading(page,"Synthetic specialist demonstration");
+  await page.getByLabel("Scenario",{exact:true}).selectOption("account_exposure");
+  await button(page,"Run scenario").click();
+  await heading(page,"Rule-based baseline");
+  assert.equal(await page.locator('input[name="approved"]').count(),0);
+}
+
+async function verifyReport(page,address,device) {
+  await page.goto(`${address}/#reports`);
+  await heading(page,"Security report");
+  assert.equal(await button(page,"Print / Save as PDF").isVisible(),false);
+  await button(page,"Generate report").click();
+  const sheet = page.locator(".report-sheet");
+  await sheet.getByRole("heading",{name:businessName(device),exact:true}).waitFor();
+  assert.match(await sheet.textContent(),/Nothing in this report has been independently verified/);
+  assert.match(await sheet.textContent(),/Self-reported/);
+  assert.doesNotMatch(await sheet.textContent(),/Privacy marker 9PT|synthetic@relay\.example|Fictional marker 7QT/);
+  if (device === "desktop") {
+    assert.match(await sheet.textContent(),/Practice website results/);
+    assert.match(await sheet.textContent(),/Observed in submitted fields/);
+    assert.match(await sheet.textContent(),/Contain:/);
+  } else {
+    assert.doesNotMatch(await sheet.textContent(),/Fictional Melati Retail|Practice website results|Contain:/);
+    await page.getByLabel("Language / Bahasa").selectOption("ms");
+    await heading(page,"Laporan keselamatan");
+    await button(page,"Jana laporan").click();
+    await sheet.getByRole("heading",{name:"Ringkasan ruang kerja"}).waitFor();
+    await capture(page,device,"report-ms");
+    await page.getByLabel("Language / Bahasa").selectOption("en");
+    await button(page,"Generate report").click();
+    await sheet.waitFor();
+  }
+  if (device === "desktop") {
+    await page.evaluate(() => { window.print = () => { document.body.dataset.printRequested = "yes"; }; });
+    await button(page,"Print / Save as PDF").click();
+    assert.equal(await page.locator("body").getAttribute("data-print-requested"),"yes");
+    await page.emulateMedia({media:"print"});
+    assert.equal(await button(page,"Generate report").isVisible(),false);
+    assert.equal(await page.getByRole("navigation",{name:"Workspace",exact:true}).isVisible(),false);
+    assert.ok((await page.pdf(output ? {path:path.join(output,"synthetic-security-report.pdf")} : {})).length > 1000);
+    await page.emulateMedia({media:"screen"});
+  }
+  await capture(page,device,"reports");
+}
+
 async function inspectDevice(browser,address,device) {
   const page = await browser.newPage({viewport:sizes[device]});
+  page.setDefaultTimeout(10000);
   const errors = [];
   const writes = [];
-  const requests = [];
   page.on("pageerror",error => errors.push(error.message));
   await page.route("**/*",route => {
     const request = route.request();
@@ -152,7 +285,10 @@ async function inspectDevice(browser,address,device) {
       errors.push(`Unexpected off-origin request: ${url.origin}`);
       return route.abort();
     }
-    if (url.pathname.startsWith("/api/")) requests.push(url.pathname);
+    if (url.pathname === "/api/ai/scenario" && request.method() === "POST" && request.postDataJSON().mode !== "rule_based") {
+      errors.push("Unexpected live scenario request");
+      return route.abort();
+    }
     if (url.pathname === "/api/onboarding" && request.method() === "POST") writes.push(request.postDataJSON());
     return route.continue();
   });
@@ -170,7 +306,7 @@ async function inspectDevice(browser,address,device) {
     await makeFinding(page,address);
     for (const [route,title] of pages.slice(0,baseline ? 8 : pages.length)) {
       await page.goto(`${address}/#${route}`);
-      await heading(page,title);
+      await heading(page,title || businessName(device));
       await capture(page,device,route);
       if (!baseline) {
         await page.setViewportSize({width:320,height:760});
@@ -180,18 +316,9 @@ async function inspectDevice(browser,address,device) {
       if (route === "dashboard") await page.getByText("Self-reported",{exact:true}).first().waitFor();
     }
     if (!baseline) {
-      await page.goto(`${address}/#assistant-receptionist`);
-      await heading(page,"Receptionist preview");
-      const requestCount = requests.length;
-      await page.getByLabel("Example request").selectOption("payment");
-      await page.getByText("Suggested service: Verify",{exact:true}).waitFor();
-      await page.getByRole("link",{name:"Preview example report"}).click();
-      await heading(page,"Security report preview");
-      assert.equal(await page.getByText(fixtureName,{exact:true}).count(),1); // Sidebar only.
-      assert.equal(await page.locator(".report-sheet").getByText("Self-reported",{exact:true}).count(),1);
-      assert.equal(await page.locator(".report-sheet").getByText("Observed",{exact:true}).count(),1);
-      assert.equal(await page.locator(".report-sheet").getByText("Inferred",{exact:true}).count(),1);
-      assert.equal(requests.length,requestCount);
+      await exerciseIntelligence(page,address,device);
+      if (device === "desktop") await createLinkedRecords(page,address);
+      await verifyReport(page,address,device);
       await page.setViewportSize({width:320,height:760});
       await capture(page,device,"report-narrow");
       await button(page,"Workspace navigation").click();
@@ -205,7 +332,7 @@ async function inspectDevice(browser,address,device) {
     }
     await page.setViewportSize(sizes[device]);
     await page.goto(`${address}/#dashboard`);
-    await heading(page,fixtureName);
+    await heading(page,businessName(device));
     await button(page,"Switch to dark theme").click();
     await capture(page,device,"dark-dashboard");
     if (!baseline) await checkContrast(page);
@@ -225,7 +352,7 @@ async function inspectDevice(browser,address,device) {
       assert.equal(await page.locator(".report-sheet").count(),0);
     }
     assert.deepEqual(errors,[]);
-    console.log(`PASS ${device} (${sizes[device].width}px): ${baseline ? 8 : 10} workspace routes, onboarding, assessment, theme and sign-out`);
+    console.log(`PASS ${device} (${sizes[device].width}px): ${baseline ? "8 baseline routes" : "11 workspace routes, receptionist, knowledge, priorities, scoped reports and language"}, onboarding, assessment, theme and sign-out`);
   } finally {
     await page.close();
   }
