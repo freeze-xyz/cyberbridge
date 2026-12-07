@@ -39,7 +39,7 @@ function mount() {
   const main = app.querySelector(".app-shell #main-content");
   if (!main) return;
   const route = path();
-  if (route === "conversation") {
+  if (conversationRoutes.includes(route)) {
     mountConversation(main);
     return;
   }

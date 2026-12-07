@@ -32,14 +32,15 @@ const labels = {website:"Website", domain:"Domain", cloud_account:"Cloud account
   retained:"Retained", deleted:"Deleted", expired:"Expired"};
 const severityRank = {critical:0, high:1, medium:2, low:3, informational:4};
 const workspaceLinks = [
-  ["dashboard","Dashboard","grid"],["assets","Digital Assets","assets"],["actions","Action Center","actions"],
-  ["history","Activity & incidents","activity"],["knowledge","Knowledge library","assets"],
-  ["assistant","AI Assistant & training","assist"],["assistant-receptionist","Receptionist","assist"],
+  ["assets","Digital Assets","assets"],["actions","Action Center","actions"],["knowledge","Knowledge library","assets"],
+  ["secure","Secure assessment","shield"],["verify","Manual Verify checks","verify"],["recover","Incident records","recover"],
+  ["assistant","Assistant & training","assist"],["assistant-receptionist","Receptionist","assist"],
 ];
 const mainLinks = [
-  ["conversation","Conversation","assist"],["secure","Secure","shield"],
-  ["verify","Verify","verify"],["recover","Recover","recover"],["reports","Reports","actions"],
+  ["conversation-secure","Secure","shield"],["conversation-verify","Verify","verify"],["conversation-recover","Recover","recover"],
+  ["history","History","activity"],["reports","Reports","actions"],["dashboard","My business","building"],["settings","Settings","settings"],
 ];
+const conversationRoutes = ["conversation","conversation-secure","conversation-verify","conversation-recover"];
 const services = [
   ["secure", "Secure", "Understand your current practices", "Review the accounts, software and customer information your team relies on. Get practical follow-up actions.", "Assessment available", "shield"],
   ["verify", "Verify", "Check before you trust", "Review a message, compare invoice fields or inspect a link before you act.", "Offline reviews available", "verify"],
@@ -286,10 +287,12 @@ function appShell(route, content) {
   const navLink = ([href,label,graphic]) => `<a href="#${href}"${current(active,href)}>${icon(graphic)}${label}</a>`;
   return `<div class="app-shell"><aside class="sidebar${state.menu ? " open" : ""}" id="workspace-menu">${brand()}
     <div class="workspace-label">${tile("building")}<strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div>
-    <nav class="sidebar-nav" aria-label="Workspace">${mainLinks.map(navLink).join("")}
+    <nav class="sidebar-nav" aria-label="Workspace">
+    <button type="button" class="cb-new-chat" data-chat-action="new">${icon("plus")} New conversation</button>
+    ${mainLinks.map(navLink).join("")}
     <details class="cb-workspace-links"${workspaceLinks.some(([href]) => href === active) ? " open" : ""}>
-      <summary>Business workspace</summary>${workspaceLinks.map(navLink).join("")}
-    </details>${navLink(["settings","Settings","settings"])}</nav>
+      <summary>Manual tools</summary>${workspaceLinks.map(navLink).join("")}
+    </details></nav>
     <div class="sidebar-footer"><a href="#home" class="button secondary compact">Website home</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
@@ -386,7 +389,9 @@ function history() {
       ${rows || empty("Your answers did not identify a gap in these topics.")}</details>`;
   }).join("");
   return `${intro("Activity and incident history","Review your completed assessments and recorded incidents.")}
-    <div class="stack">${panel("Assessment history",assessments || empty("No assessments completed yet."))}
+    <div class="stack">${panel("Recent conversation",`<p>Open your latest available conversation in this workspace.</p>`,
+      "conversation","Resume conversation")}
+    ${panel("Assessment history",assessments || empty("No assessments completed yet."))}
     ${panel("Investigations",investigationHistory(40),"verify","Open Verify")}
     ${panel("Incidents",incidentHistory(30),"recover","Open Recover")}</div>`;
 }
@@ -958,11 +963,11 @@ function render(focus = false) {
   } else if (!state.workspace) {
     app.innerHTML = appShell("onboarding",onboarding());
   } else {
-    const pages = {conversation:() => "",dashboard, assets, secure, actions, settings, history};
+    const pages = {dashboard, assets, secure, actions, settings, history};
     const page = route === "verify" || route.startsWith("verify-") ? verifyPage(route) :
       route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
       route === "assistant" || route.startsWith("assistant-") ? assistantPage(route) :
-      Object.hasOwn(pages,route) ? pages[route]() : dashboard();
+      conversationRoutes.includes(route) ? "" : Object.hasOwn(pages,route) ? pages[route]() : dashboard();
     app.innerHTML = appShell(route,page);
   }
   try { refreshPremiumChat(); } catch { /* Optional example widget. */ }

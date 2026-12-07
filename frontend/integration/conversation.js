@@ -1,5 +1,6 @@
 import {articleList,englishContent,language,languagePicker,priorityList,sourceLabel,textList,tr,workspaceTarget} from "./shared.js";
 import {reportDocument} from "./reports.js";
+import {chatMarkdown} from "./chat-markdown.js";
 import {artifactFrom,chatStatus,chatTurn,confirmCard,isCurrent,restoreConversation,saveIncident,saveReview,sessionChat,syncCards} from "./chat-api.js";
 
 let currentChat;
@@ -12,6 +13,48 @@ const section = (title,body,attrs = "") => `<section class="card stack cb-chat-c
 const serviceName = {secure:"Secure",verify:"Verify",recover:"Recover"};
 const reviewFrom = chat => state.response.investigations.find(item => item.id === chat.reviewId);
 const incidentFrom = chat => state.response.incidents.find(item => item.id === chat.incidentId);
+const focusMode = () => path().split("-")[1] || "general";
+const starters = {
+  general: [
+    ["Help me figure out where to start.","Bantu saya menentukan langkah pertama."],
+    ["I received a message I don't trust.","Saya menerima mesej yang mencurigakan."],
+    ["Something happened and I need help now.","Sesuatu telah berlaku dan saya perlukan bantuan sekarang."],
+  ],
+  secure: [
+    ["Help me protect my business.","Bantu saya melindungi perniagaan saya."],
+    ["Help me improve my website security.","Bantu saya meningkatkan keselamatan laman web saya."],
+    ["Help me protect my business accounts.","Bantu saya melindungi akaun perniagaan saya."],
+  ],
+  verify: [
+    ["Check a suspicious message.","Semak mesej yang mencurigakan."],
+    ["Check a suspicious link.","Semak pautan yang mencurigakan."],
+    ["Compare supplier payment details.","Bandingkan butiran bayaran pembekal."],
+  ],
+  recover: [
+    ["Someone stole my password.","Seseorang mencuri kata laluan saya."],
+    ["I think I paid a scammer.","Saya rasa saya telah membayar penipu."],
+    ["I cannot access my business files.","Saya tidak dapat mengakses fail perniagaan saya."],
+  ],
+};
+const introductions = {
+  general: [["How can we help?","Bagaimana kami boleh membantu?"],["Tell us what is worrying you, in your own words.","Ceritakan kebimbangan anda dengan kata-kata sendiri."]],
+  secure: [["What would you like to protect?","Apakah yang ingin anda lindungi?"],["Get practical advice for your website, accounts or day-to-day work.","Dapatkan panduan untuk laman web, akaun atau kerja harian anda."]],
+  verify: [["What would you like to check?","Apakah yang ingin anda semak?"],["Tell us what looks unusual. Add a message, link or invoice fields when you have them.","Terangkan perkara yang mencurigakan. Tambah mesej, pautan atau medan invois jika ada."]],
+  recover: [["What happened?","Apa yang berlaku?"],["Describe what went wrong so we can help you decide what to do first.","Terangkan apa yang berlaku supaya kami boleh membantu anda memilih tindakan pertama."]],
+};
+const evidenceKinds = {message:["Message","Mesej"],url:["Link","Pautan"],invoice:["Invoice fields","Medan invois"]};
+
+function startersList(mode) {
+  return `<div class="cb-chat-starters">${starters[mode].map(([en,ms],index) =>
+    button("starter",tr(en,ms),`data-index="${index}"`)).join("")}</div>`;
+}
+
+function welcome(mode) {
+  const [heading,description] = introductions[mode];
+  const graphic = {general:"assist",secure:"shield",verify:"verify",recover:"recover"}[mode];
+  return `<section class="cb-chat-welcome">${tile(graphic)}<h2>${tr(...heading)}</h2><p>${tr(...description)}</p>
+    ${startersList(mode)}</section>`;
+}
 
 function allowance(chat) {
   if (chat.mode === "connected") {
@@ -25,19 +68,19 @@ function allowance(chat) {
       [usage.workspace_remaining,tr("for this workspace","untuk ruang kerja ini")],
       [budget,tr("estimated budget left","anggaran bajet berbaki")]
     ].filter(([value]) => value !== null && value !== undefined).map(([value,label]) => `${esc(value)} ${esc(label)}`) : [];
-    return `<strong>${ai.available ? tr("AI available with consent","AI tersedia dengan persetujuan") :
-      `${tr("Rule-based guidance","Panduan berasaskan peraturan")} · ${esc(reason)}`}</strong>
-      ${figures.length ? `<span>${figures.join(" · ")}</span>` : ""}`;
+    const available = ai.available ? tr("AI available with consent","AI tersedia dengan persetujuan") :
+      `${tr("Rule-based guidance","Panduan berasaskan peraturan")} · ${reason}`;
+    return figures.length ? `<details class="cb-ai-details" data-chat-detail="usage"><summary>${esc(available)}</summary>
+      <p>${figures.join(" · ")}</p></details>` : `<span>${esc(available)}</span>`;
   }
   const info = state.specialistInfo;
   const usage = info?.allowance;
-  return `<strong>${tr("Rule-based workspace guidance","Panduan ruang kerja berasaskan peraturan")}</strong>
-    <span>${chat.mode === "legacy" ? tr("Conversation AI is unavailable on this release.","AI perbualan tiada pada keluaran ini.") :
-      chat.statusError ? esc(chat.statusError) : tr("Checking conversation AI availability…","Menyemak ketersediaan AI perbualan…")}</span>
-    <a href="#assistant">${tr("Open the synthetic Bedrock demo","Buka demo sintetik Bedrock")}</a>
-    ${info?.live_synthetic && usage ? `<span>${tr("Synthetic demo","Demo sintetik")} · ${usage.stopped ?
+  return `<span>${chat.mode === "legacy" ? tr("Rule-based guidance · AI unavailable","Panduan berasaskan peraturan · AI tidak tersedia") :
+      chat.statusError ? esc(chat.statusError) : tr("Checking AI availability…","Menyemak ketersediaan AI…")}</span>
+    ${info?.live_synthetic && usage ? `<details class="cb-ai-details" data-chat-detail="usage">
+      <summary>${tr("Training allowance","Peruntukan latihan")}</summary><p>${usage.stopped ?
       tr("stopped","dihentikan") : `${esc(usage.attempts_remaining)} ${tr("shared attempts left","percubaan bersama berbaki")}
-      ${typeof usage.workspace_remaining === "number" ? ` · ${esc(usage.workspace_remaining)} ${tr("for this workspace","untuk ruang kerja ini")}` : ""}`}</span>` : ""}`;
+      ${typeof usage.workspace_remaining === "number" ? ` · ${esc(usage.workspace_remaining)} ${tr("for this workspace","untuk ruang kerja ini")}` : ""}`}</p></details>` : ""}`;
 }
 
 function reasonText(reason) {
@@ -74,27 +117,35 @@ function emergency(steps,locale = "en") {
     'data-chat-emergency role="alert"') : "";
 }
 
-function reply(turn,index) {
-  const {question,triage,guidance,answer,locale} = turn;
+function reply(turn,index,chat) {
+  const {question,triage,guidance,answer} = turn;
+  const locale = turn.locale === "ms" ? "ms" : "en";
   const urgent = answer?.emergency?.urgent ? answer.emergency.steps : triage?.urgent ? triage.emergency : [];
   const paymentRule = state.response.options.immediate.find(rule => rule.id === "payment_change");
   const protectiveSteps = triage?.topics?.includes("invoice_bank") && paymentRule ? [paymentRule.text] : [];
   const firstSteps = [...new Set([...urgent,...protectiveSteps])];
+  const suggested = index === chat.turns.length - 1 && chat.cards.some(card => !chat.dismissed.has(card.card_id));
+  const nextAction = suggested ? `<div>${button("next-action",tr("Review next action","Semak tindakan seterusnya"))}</div>` : "";
   const result = answer ? `<div class="inline">${tag(answer.mode === "ai" ?
       tr("AI-generated response","Respons dijana AI") : tr("Rule-based response","Respons berasaskan peraturan"),true)}
     ${tag(tr("Review required","Semakan diperlukan"))}</div>
     ${answer.reason ? `<p class="small muted">${esc(reasonText(answer.reason))}</p>` : ""}
-    ${answer.blocks.map(block => block.type === "text" ?
-      `<p class="cb-chat-reply">${esc(block.text)}</p>${sources(block.evidence)}` :
-      section(`${toolLabel(block.tool)} · ${block.status === "ok" ? tr("Completed","Selesai") : tr("Could not complete","Tidak dapat diselesaikan")}`,
-        `<p>${esc(block.summary)}</p><p class="small muted">${esc(provenanceLabel(block.provenance))}</p>${toolDetails(block.data)}`)).join("")}
+    <div class="cb-chat-tools">${answer.blocks.map((block,blockIndex) => {
+      if (block.type === "text") return `<div class="cb-chat-reply">${chatMarkdown(block.text)}</div>${sources(block.evidence)}${blockIndex === 0 ? nextAction : ""}`;
+      const key = `tool-${index}-${blockIndex}`;
+      return `<details class="cb-chat-tool" data-chat-detail="${key}"${chat.detailState?.has(key) ? " open" : ""}>
+        <summary>${esc(toolLabel(block.tool))} · ${block.status === "ok" ? tr("Completed","Selesai") : tr("Could not complete","Tidak dapat diselesaikan")}</summary>
+        <div class="cb-chat-tool-detail"><p>${esc(block.summary)}</p><p class="small muted">${esc(provenanceLabel(block.provenance))}</p>
+        ${toolDetails(block.data)}</div></details>`;
+    }).join("")}</div>
     ${answer.follow_up ? section(tr("One more detail","Satu lagi butiran"),`<p>${esc(answer.follow_up.question)}</p><div class="inline">
       ${answer.follow_up.options.map((option,i) => button("follow-up",option,`data-turn="${index}" data-option="${i}"`)).join("")}</div>`) : ""}
     ${answer.redactions && Object.keys(answer.redactions).length ? `<p class="small muted">${tr("Redacted by the service","Disunting oleh perkhidmatan")} ·
       ${Object.entries(answer.redactions).map(([kind,count]) => `${esc(kind.replaceAll("_"," "))} × ${esc(count)}`).join(", ")}</p>` : ""}
-    ${answer.usage ? `<p class="small muted">${tr("Estimated usage","Anggaran penggunaan")} · ${esc(answer.usage.model_calls)} ${tr("model calls","panggilan model")}
+    ${answer.usage ? `<details class="cb-ai-details" data-chat-detail="usage-${index}"><summary>${tr("Technical details","Butiran teknikal")}</summary>
+      <p>${tr("Estimated usage","Anggaran penggunaan")} · ${esc(answer.usage.model_calls)} ${tr("model calls","panggilan model")}
       · ${esc(answer.usage.input_tokens)} / ${esc(answer.usage.output_tokens)} ${tr("input/output tokens","token input/output")}
-      · USD ${Number(answer.usage.estimated_usd).toFixed(6)}</p>` : ""}` :
+      · USD ${Number(answer.usage.estimated_usd).toFixed(6)}</p></details>` : ""}` :
     `<div class="inline">${tag(tr("Rule-based guidance","Panduan berasaskan peraturan"),true)}
       ${serviceName[triage.route] ? tag(serviceName[triage.route]) : ""}</div>
       <p>${esc(triage.reply)}</p>
@@ -107,11 +158,18 @@ function reply(turn,index) {
       ${textList(guidance.steps?.slice(0,3),"ol",locale)}
       ${guidance.uncertainty ? `<p class="small muted">${esc(guidance.uncertainty)}</p>` : ""}` : ""}
       ${triage.articles?.length ? `<details><summary>${tr("Related guides","Panduan berkaitan")}</summary>${articleList(triage.articles,locale)}</details>` : ""}`;
-  return `<article class="assistant-turn stack conversation-exchange" lang="${locale}">
-    <p class="assistant-question"><strong>${tr("You","Anda")}</strong> · ${esc(question)}</p>
+  const websiteRequest = /\b(?:website|web site|site|laman web)\b/i.test(question) && /\b(?:scan|inspect|check|test|audit|imbas|semak|uji)\b/i.test(question);
+  const uploadRequest = /\b(?:screenshot|screen shot|tangkapan skrin|muat naik)\b/i.test(question);
+  return `<article class="assistant-turn stack conversation-exchange cb-chat-turn" lang="${locale}">
+    <p class="cb-chat-user"><strong>${tr("You","Anda")}</strong>${esc(question)}</p>
     ${emergency(firstSteps,answer ? locale : "en")}
+    ${(websiteRequest || uploadRequest) ? `<p class="notice">${uploadRequest ?
+      tr("This chat accepts message text, links and invoice fields. Screenshot and file uploads are unavailable.",
+        "Perbualan menerima teks mesej, pautan dan medan invois. Muat naik tangkapan skrin dan fail tidak tersedia.") :
+      tr("CyberBridge can guide a website security review and check the structure of a pasted link offline. It does not visit or scan your business website.",
+        "CyberBridge boleh membimbing semakan keselamatan laman web dan menyemak struktur pautan secara luar talian. Laman web perniagaan anda tidak dilawati atau diimbas.")}</p>` : ""}
     ${urgent.length && triage ? `<p class="small muted">${tr("Follow the urgent steps that match what your business reports.",
-      "Ikuti langkah segera yang sepadan dengan laporan perniagaan anda.")}</p>` : ""}${result}</article>`;
+    "Ikuti langkah segera yang sepadan dengan laporan perniagaan anda.")}</p>` : ""}${result}</article>`;
 }
 
 function toolDetails(data) {
@@ -134,14 +192,13 @@ function toolDetails(data) {
 }
 
 function artifactFields(chat) {
-  const field = (name,label,max,required = false) => `<label class="field">${esc(label)}<input name="${name}"
-    maxlength="${max}" autocomplete="off" value="${esc(chat.fields[name])}" ${required ? "required" : ""}></label>`;
+  const field = (name,label,max,required = false) => `<label class="field">${esc(label)}<input type="text" name="${name}"
+    maxlength="${max}" autocomplete="off" value="${esc(chat.fields[name])}" ${name.endsWith("_amount") ? 'inputmode="decimal"' : ""}
+    ${required ? "required" : ""}></label>`;
   const side = (prefix,label) => `<fieldset class="workflow-fields"><legend>${label}</legend>
     ${field(`${prefix}_bank`,tr("Bank name","Nama bank"),70)}
     ${field(`${prefix}_amount`,tr("Amount (MYR)","Amaun (MYR)"),16)}
     ${field(`${prefix}_reference`,tr("Invoice reference","Rujukan invois"),64)}</fieldset>`;
-  const kinds = {invoice:tr("Compare invoice fields","Bandingkan medan invois"),
-    message:tr("Review a message","Semak mesej"),url:tr("Check link structure","Semak struktur pautan")};
   let fields = "";
   if (chat.artifact === "invoice") fields = `<div class="two-col">${side("previous",tr("Previous invoice","Invois terdahulu"))}
     ${side("incoming",tr("New invoice","Invois baharu"))}</div>
@@ -153,15 +210,19 @@ function artifactFields(chat) {
     autocomplete="off" required>${esc(chat.fields.body)}</textarea></label>`;
   if (chat.artifact === "url") fields = `${field("url",tr("Redacted address","Alamat yang disunting"),2048,true)}
     ${field("trusted_domain",tr("Known domain (optional)","Domain dipercayai (pilihan)"),253)}`;
-  return `<label class="field cb-chat-select">${tr("Add information to check","Tambah maklumat untuk disemak")}
-    <select data-chat-artifact><option value="">${tr("Text prompt only","Soalan teks sahaja")}</option>
-    ${Object.entries(kinds).map(([key,label]) => `<option value="${key}"${key === chat.artifact ? " selected" : ""}>${label}</option>`).join("")}
-    </select></label>${fields ? `<div class="stack cb-chat-artifact">${fields}
+  return `<details data-chat-panel="evidence"${chat.panel === "evidence" ? " open" : ""}>
+    <summary>${chat.artifact ? tr(...evidenceKinds[chat.artifact]) : tr("Add evidence","Tambah bukti")}</summary>
+    <div class="stack cb-chat-artifact">
+    <label class="field">${tr("What would you like to add?","Apakah yang ingin anda tambah?")}
+    <select data-chat-artifact><option value="">${tr("No evidence","Tiada bukti")}</option>
+    ${Object.entries(evidenceKinds).map(([key,label]) => `<option value="${key}"${key === chat.artifact ? " selected" : ""}>${tr(...label)}</option>`).join("")}
+    </select></label>${fields}
     <p class="small muted">${chat.mode === "connected" ?
       tr("Verify checks the submitted fields offline. Links are never opened. Results appear in this conversation and the pasted content is not stored or sent to AI.",
         "Verify menyemak medan dihantar secara luar talian. Pautan tidak dibuka. Keputusan dipaparkan dalam perbualan ini dan kandungan yang ditampal tidak disimpan atau dihantar kepada AI.") :
       tr("Verify checks the submitted fields offline. Links are never opened. A review can be saved in this workspace.",
-        "Verify menyemak medan dihantar secara luar talian. Pautan tidak dibuka. Semakan boleh disimpan dalam ruang kerja.")}</p></div>` : ""}`;
+        "Verify menyemak medan dihantar secara luar talian. Pautan tidak dibuka. Semakan boleh disimpan dalam ruang kerja.")}</p>
+    <div>${button("use-evidence",chat.artifact ? tr("Use this evidence","Gunakan bukti ini") : tr("Close","Tutup"))}</div></div></details>`;
 }
 
 function reviewCard(review,chat) {
@@ -195,23 +256,30 @@ function confirmIncidentForm(chat) {
 function incidentCard(incident,chat) {
   const done = incident.tasks.filter(task => task.status === "done").length;
   const plan = incident.plan;
-  return section(tr("Recover · incident and action plan","Recover · insiden dan pelan tindakan"),`
-    <div class="inline">${tag(tr("Reported by your business","Dilaporkan oleh perniagaan anda"))}
-      ${tag(`${done} / ${incident.tasks.length} ${tr("reported complete","dilaporkan selesai")}`,true)}</div>
-    <p><strong>${esc(incident.title)}</strong> · ${esc(plan.reason)}</p>
-    ${incident.tasks.map((task,index) => `<div class="record cb-chat-task"><div><strong>${esc(task.title)}</strong>
+  const next = incident.tasks.findIndex(task => task.status !== "done");
+  const item = (task,index) => `<div class="record cb-chat-task"><div><strong>${esc(task.title)}</strong>
     <p>${esc(task.instructions)}</p></div>${task.status === "done" ?
       tag(tr("Reported complete","Dilaporkan selesai")) : button("complete",
       chat.confirmTask === task.id ? tr("Confirm reported completion","Sahkan laporan selesai") : tr("Report complete","Laporkan selesai"),
       `data-index="${index}" ${chat.busy ? "disabled" : ""}`)}
-      ${chat.confirmTask === task.id ? button("cancel-complete",tr("Cancel","Batal"),chat.busy ? "disabled" : "") : ""}</div>`).join("")}
+      ${chat.confirmTask === task.id ? button("cancel-complete",tr("Cancel","Batal"),chat.busy ? "disabled" : "") : ""}</div>`;
+  const others = incident.tasks.map((task,index) => index === next ? "" : item(task,index)).join("");
+  return section(tr("Recover · incident and action plan","Recover · insiden dan pelan tindakan"),`
+    <div class="inline">${tag(tr("Reported by your business","Dilaporkan oleh perniagaan anda"))}
+      ${tag(`${done} / ${incident.tasks.length} ${tr("reported complete","dilaporkan selesai")}`,true)}</div>
+    ${incident.tasks.length ? `<progress max="${incident.tasks.length}" value="${done}"
+      aria-label="${tr("Reported recovery progress","Kemajuan pemulihan yang dilaporkan")}"></progress>` : ""}
+    <p><strong>${esc(incident.title)}</strong> · ${esc(plan.reason)}</p>
+    ${next >= 0 ? `<strong>${tr("Do this next","Lakukan ini seterusnya")}</strong>${item(incident.tasks[next],next)}` : ""}
+    ${others ? `<details data-chat-detail="checklist"><summary>${tr("Full recovery checklist","Senarai semak pemulihan penuh")}</summary>
+      ${others}</details>` : ""}
     ${plan.improve ? `<p><strong>${tr("Prevent a repeat","Cegah kejadian berulang")}</strong> · ${esc(plan.improve)}</p>` : ""}
     ${plan.reporting?.length ? workflowLinks(plan.reporting) : ""}
     <div class="inline">${link(`recover-case-${incident.id}`,tr("Open incident evidence","Buka bukti insiden"),"secondary compact")}
       ${link(`secure-reassess-${incident.id}`,tr("Reassess in Secure","Semak semula dalam Secure"),"secondary compact")}
       ${button("report",tr("Preview security report","Pratonton laporan keselamatan"),chat.busy ? "disabled" : "")}</div>
     ${incident.assessment_ids?.length ? `<p class="small">${incident.assessment_ids.length} ${tr("linked reassessment(s)","penilaian semula berkaitan")}</p>` : ""}`,
-    "data-chat-incident");
+    'data-chat-incident tabindex="-1"');
 }
 
 function serverCards(chat) {
@@ -226,20 +294,23 @@ function serverCards(chat) {
       Object.hasOwn(state.response.options.exposures,value)).map(value => state.response.options.exposures[value]) : [];
     // Secure reassessment: every question is answered by the business before saving. Prefilled answers can be changed.
     const questions = card.type === "record_assessment" && Array.isArray(card.prefill?.questions) ? card.prefill.questions : [];
-    const answers = questions.length ? `<fieldset class="stack" data-card-answers="${esc(card.card_id)}">
+    const answers = questions.length ? `<details data-chat-detail="assessment-${esc(card.card_id)}">
+      <summary>${tr("Review reassessment answers","Semak jawapan penilaian semula")}</summary>
+      <fieldset class="stack" data-card-answers="${esc(card.card_id)}">
       <legend>${tr("Your current answers (self-reported)","Jawapan semasa anda (dilaporkan sendiri)")}</legend>
       ${questions.map(item => `<label class="field">${esc(item.title)}<select name="${esc(item.key)}" required>
         <option value="">${tr("Choose an answer","Pilih jawapan")}</option>
-        ${Object.entries(answerLabels).map(([value,label]) => `<option value="${value}"${card.prefill.answers?.[item.key] === value ? " selected" : ""}>${tr(...label)}</option>`).join("")}
-        </select></label>`).join("")}</fieldset>` : "";
+        ${Object.entries(answerLabels).map(([value,label]) => `<option value="${value}"${(chat.assessmentChoices?.get(card.card_id)?.[item.key] ??
+          card.prefill.answers?.[item.key]) === value ? " selected" : ""}>${tr(...label)}</option>`).join("")}
+        </select></label>`).join("")}</fieldset></details>` : "";
     // The server remains authoritative for descriptions, edits, expiry and evidence.
-    return section(tr("Proposed action","Tindakan dicadangkan"),`<strong>${esc(card.title)}</strong><p>${esc(card.description)}</p>
+    return section(card.title,`<p class="small muted">${tr("Your confirmation is required","Pengesahan anda diperlukan")}</p><p>${esc(card.description)}</p>
       ${exposures.length ? `<p><strong>${tr("Reported exposure","Pendedahan dilaporkan")}</strong> · ${esc(exposures.join(", "))}</p>` : ""}
       ${answers}
       ${expired ? `<p class="notice">${tr("This action has expired. Ask for a fresh next step.","Tindakan tamat tempoh. Minta langkah baharu.")}</p>` :
         `<div class="inline">${button("confirm-card",card.confirm_label || tr("Confirm action","Sahkan tindakan"),
           `data-index="${index}" ${chat.busy ? "disabled" : ""}`)}
-          ${button("dismiss-card",tr("Cancel","Batal"),`data-index="${index}"`)}</div>`}`,"data-chat-server-card");
+          ${button("dismiss-card",tr("Cancel","Batal"),`data-index="${index}"`)}</div>`}`,'data-chat-server-card tabindex="-1"');
   }).join("");
 }
 
@@ -255,51 +326,60 @@ function reportPreview(chat,review,incident) {
     </div>${reportDocument(chat.report,records)}</div>`;
 }
 
+function aiConsent(chat) {
+  return `<details data-chat-panel="consent"${chat.panel === "consent" ? " open" : ""}>
+    <summary>${chat.consent ? tr("AI on for this turn","AI aktif untuk giliran ini") : tr("Use AI","Gunakan AI")}</summary>
+    <div class="stack cb-chat-consent-body">
+    <p>${tr("This demo uses fictional details only. Amazon Bedrock (Claude Haiku 4.5) receives your redacted message, coded business context and tool results. Global inference may process them outside Malaysia. Automatic redaction can miss details. Pasted messages, links and invoices stay outside the model.",
+      "Demo ini hanya menggunakan butiran rekaan. Amazon Bedrock (Claude Haiku 4.5) menerima mesej yang disunting, konteks perniagaan berkod dan hasil alat. Inferens global mungkin memprosesnya di luar Malaysia. Penyuntingan automatik mungkin terlepas butiran. Mesej, pautan dan invois yang ditampal tidak dihantar kepada model.")}</p>
+    <label class="choice"><input type="checkbox" name="consent"${chat.consent ? " checked" : ""}>
+    ${tr("I used fictional details and consent to AI for this turn.","Saya menggunakan butiran rekaan dan bersetuju menggunakan AI untuk giliran ini.")}</label>
+    <div>${button("use-consent",tr("Done","Selesai"))}</div></div></details>`;
+}
+
 function template(chat) {
   const review = reviewFrom(chat);
   const incident = incidentFrom(chat);
-  const latest = [...state.response.incidents].reverse()[0];
+  const latest = state.response.incidents.at(-1);
+  const mode = focusMode();
   const allowAI = chat.mode === "connected" && chat.status.ai.available;
   const limit = chat.mode === "connected" ? Math.min(chat.status.limits.message_chars || 1200,1200) : 600;
-  const guest = state.session.guest === true;
-  return `<div class="stack cb-conversation">
-  <div class="page-intro cb-chat-intro"><span class="eyebrow">Secure. Verify. Recover.</span>
-    <h1>${tr("Business security conversation","Perbualan keselamatan perniagaan")}</h1>
-    <p>${tr("Describe what happened. CyberBridge will help you check it, choose a next action and record progress.",
-      "Terangkan apa yang berlaku. CyberBridge membantu menyemak, memilih tindakan dan merekod kemajuan.")}</p></div>
-  <div class="cb-chat-bar"><div class="cb-chat-availability" aria-live="polite">${allowance(chat)}</div>${languagePicker()}</div>
-  ${guest ? `<p class="small muted">${tr("Guest demo · Use fictional details. Saved records are available in this tab until the guest session expires.",
-    "Demo tetamu · Gunakan butiran rekaan. Rekod disimpan dalam tab ini sehingga sesi tamat.")}</p>
-    ${state.session.renewed ? `<p class="notice" role="status">${tr("The previous guest session expired. This is a fresh workspace.",
-      "Sesi tetamu terdahulu tamat tempoh. Ini ruang kerja baharu.")}</p>` : ""}` : ""}
-  <div class="inline">${button("new",tr("New conversation","Perbualan baharu"),chat.busy ? "disabled" : "")}
-    ${!incident && latest ? button("resume",tr("Resume latest saved incident","Sambung insiden tersimpan terakhir")) : ""}
-    ${button("report",tr("Preview security report","Pratonton laporan keselamatan"),chat.busy ? "disabled" : "")}</div>
-  <div class="stack cb-chat-transcript" role="log" aria-label="${tr("Conversation","Perbualan")}">
-    ${chat.turns.length ? chat.turns.map(reply).join("") : ""}
-  </div>
+  const title = serviceName[mode] || tr("Business security conversation","Perbualan keselamatan perniagaan");
+  return `<div class="cb-conversation">
+  <header class="cb-chat-header"><div class="inline"><h1>${title}</h1>
+    ${mode === "general" ? "" : `<a href="#conversation">${tr("All topics","Semua topik")}</a>`}</div>
+    <div class="cb-chat-settings"><div class="small cb-chat-status" aria-live="polite">${allowance(chat)}</div>${languagePicker()}</div></header>
+  <div class="cb-chat-scroll" aria-label="${tr("Conversation timeline","Garis masa perbualan")}"><div class="stack cb-chat-column">
+  ${state.session.renewed ? `<p class="notice" role="status">${tr("The previous guest session expired. This is a fresh workspace.",
+    "Sesi tetamu terdahulu tamat tempoh. Ini ruang kerja baharu.")}</p>` : ""}
+  ${chat.turns.length ? mode === "general" ? "" : `<details data-chat-detail="suggestions"><summary>${tr("Starter prompts","Cadangan soalan")}</summary>
+    ${startersList(mode)}</details>` : welcome(mode)}
+  ${!chat.turns.length && !incident && latest ? `<div class="cb-chat-resume">${button("resume",tr("Resume latest saved incident","Sambung insiden tersimpan terakhir"))}</div>` : ""}
+  <div class="cb-chat-transcript" role="log" aria-label="${tr("Conversation","Perbualan")}">${chat.turns.map((turn,index) => reply(turn,index,chat)).join("")}</div>
   ${chat.busy ? `<p class="notice" role="status">${esc(chat.busy)}</p>` : ""}
   ${chat.error ? `<p class="error" role="alert" tabindex="-1" data-chat-error>${esc(chat.error)}</p>` : ""}
-  ${chat.notice ? `<p class="success" role="status">${esc(chat.notice)}</p>` : ""}
+  ${chat.notice ? `<p class="success" role="status" tabindex="-1" data-chat-notice>${esc(chat.notice)}</p>` : ""}
   ${review ? reviewCard(review,chat) : ""}
   ${chat.showIncident ? confirmIncidentForm(chat) : ""}
+  ${serverCards(chat)}
   ${incident ? incidentCard(incident,chat) : ""}
   ${chat.prevention ? section(tr("Secure · prevention priorities","Secure · keutamaan pencegahan"),
     priorityList(chat.prevention.priorities) || empty(tr("No matching saved findings yet.","Tiada penemuan sepadan yang disimpan."))) : ""}
-  ${serverCards(chat)}
+  ${chat.mode === "legacy" && !chat.incidentId && !chat.showIncident && chat.turns.length ?
+    `<div>${button("incident",tr("Report exposure","Laporkan pendedahan"))}</div>` : ""}
   ${reportPreview(chat,review,incident)}
-  <form class="card stack cb-chat-composer" data-chat-form="message">
-    <label class="field">${tr("What happened?","Apa yang berlaku?")}<textarea name="question" required maxlength="${limit}" rows="3" ${chat.busy ? "readonly" : ""}
-      autocomplete="off" placeholder="${tr("Describe a message, payment concern, or security issue…","Terangkan mesej, masalah bayaran atau isu keselamatan…")}">${esc(chat.draft)}</textarea></label>
-    <p class="small muted">${tr("Keep passwords, access codes, full account numbers and customer details out of the conversation.",
-      "Jangan masukkan kata laluan, kod akses, nombor akaun penuh atau butiran pelanggan.")}</p>
-    ${artifactFields(chat)}
-    ${allowAI ? `<label class="choice"><input type="checkbox" name="consent"${chat.consent ? " checked" : ""}>
-      ${tr("I consent to AI for this turn and used fictional details only. My redacted message, coded business context and tool results are sent to Amazon Bedrock (Claude Haiku 4.5) through global inference, which may process them outside Malaysia. Redaction is automatic and can miss details. Pasted messages, links and invoices are not sent.",
-        "Saya bersetuju menggunakan AI untuk giliran ini dan hanya menggunakan butiran rekaan. Mesej yang disunting, konteks perniagaan berkod dan hasil alat dihantar ke Amazon Bedrock (Claude Haiku 4.5) melalui inferens global yang mungkin memprosesnya di luar Malaysia. Penyuntingan adalah automatik dan mungkin terlepas butiran. Mesej, pautan dan invois yang ditampal tidak dihantar.")}</label>` : ""}
-    <div class="inline">${submit(chat.artifact ? tr("Send and run Verify","Hantar dan jalankan Verify") : tr("Send message","Hantar mesej"),chat.busy)}
-      ${!chat.incidentId && !chat.showIncident && chat.turns.length ? button("incident",tr("Report exposure","Laporkan pendedahan")) : ""}</div>
-  </form></div>`;
+  </div></div>
+  <footer class="cb-chat-dock"><form class="cb-chat-composer" data-chat-form="message" novalidate>
+    <div class="cb-editor-box"><textarea name="question" required maxlength="${limit}" rows="2" ${chat.busy ? "readonly" : ""}
+      aria-label="${tr("What happened?","Apa yang berlaku?")}" aria-describedby="cb-chat-privacy" autocomplete="off"
+      placeholder="${tr("Ask about a security concern…","Tanya tentang isu keselamatan…")}">${esc(chat.draft)}</textarea>
+      <div class="cb-chat-toolbar">${artifactFields(chat)}${allowAI ? aiConsent(chat) : ""}
+        ${submit(tr("Send message","Hantar mesej"),chat.busy || !chat.draft.trim())}</div>
+    </div><div class="cb-chat-caption">
+      <p id="cb-chat-privacy">${tr("Use fictional details only. Keep passwords and personal data out.","Gunakan butiran rekaan sahaja. Jangan masukkan kata laluan atau data peribadi.")}</p>
+      <p class="cb-chat-key-hint">${tr("Enter to send · Shift+Enter for a new line","Enter untuk hantar · Shift+Enter untuk baris baharu")}</p>
+    </div>
+  </form></footer></div>`;
 }
 
 export function mountConversation(main) {
@@ -307,7 +387,7 @@ export function mountConversation(main) {
   const chat = currentChat;
   main.classList.add("cb-workspace","cb-chat-main");
   main.lang = language();
-  main.innerHTML = template(chat);
+  layout(main,chat);
   if (!chat.mode && !chat.checking) {
     chat.checking = true;
     chatStatus(chat).then(() => chat.mode === "connected" ? restoreConversation(chat) : null)
@@ -316,17 +396,33 @@ export function mountConversation(main) {
   }
 }
 
-function paint(chat,focus = "") {
-  if (currentChat !== chat || !isCurrent(chat) || path() !== "conversation") return;
+function layout(main,chat) {
+  main.innerHTML = template(chat);
+  for (const detail of main.querySelectorAll("[data-chat-detail]")) {
+    detail.open = chat.detailState?.has(detail.dataset.chatDetail) || false;
+  }
+  const scroll = main.querySelector(".cb-chat-scroll");
+  scroll.scrollTop = chat.scrollTop || 0;
+}
+
+function scrollToNode(node,block = "nearest") {
+  node?.scrollIntoView({block,inline:"nearest"});
+}
+
+function paint(chat,focus = "",reveal = "") {
+  if (currentChat !== chat || !isCurrent(chat) || !conversationRoutes.includes(path())) return;
   const main = app.querySelector(".cb-chat-main");
   if (!main) return;
   const old = document.activeElement;
-  const wasTyping = old?.name === "question" && main.contains(old);
-  const selection = wasTyping ? [old.selectionStart,old.selectionEnd] : null;
-  main.innerHTML = template(chat);
-  const target = focus ? main.querySelector(focus) : wasTyping ? main.querySelector('[name="question"]') : null;
-  target?.focus({preventScroll:!focus});
+  const wasEditing = old?.name && old.closest("[data-chat-form=message]");
+  const selection = wasEditing && typeof old.selectionStart === "number" ? [old.selectionStart,old.selectionEnd] : null;
+  chat.scrollTop = main.querySelector(".cb-chat-scroll").scrollTop;
+  layout(main,chat);
+  const target = focus ? main.querySelector(focus) : wasEditing ? main.querySelector(`[name="${CSS.escape(old.name)}"]`) : null;
+  target?.focus({preventScroll:true});
   if (!focus && selection) target?.setSelectionRange(...selection);
+  if (focus && target?.closest(".cb-chat-scroll")) scrollToNode(target);
+  if (reveal) scrollToNode(main.querySelector(reveal),"start");
 }
 
 async function perform(chat,label,callback,focus = "") {
@@ -334,7 +430,7 @@ async function perform(chat,label,callback,focus = "") {
   chat.busy = label;
   chat.error = "";
   chat.notice = "";
-  paint(chat);
+  paint(chat,"",'.cb-chat-column > [role="status"].notice');
   try { await callback(); }
   catch (error) {
     if (error.status === 404 && chat.mode === "connected") {
@@ -343,7 +439,7 @@ async function perform(chat,label,callback,focus = "") {
     } else chat.error = error.message;
   } finally {
     chat.busy = "";
-    paint(chat,chat.error ? "[data-chat-error]" : focus);
+    paint(chat,chat.error ? "[data-chat-error]" : focus,focus === '[name="question"]' && !chat.error ? ".cb-chat-turn:last-child" : "");
   }
 }
 
@@ -358,7 +454,12 @@ async function sendTurn(chat) {
   const locale = language();
   const artifact = artifactFrom(chat.artifact,chat.fields);
   if (artifact?.kind === "invoice" && !["bank","amount","reference"].some(key => artifact.previous[key] && artifact.incoming[key])) {
+    chat.panel = "evidence";
     throw new Error(tr("Enter at least one matching pair of fields to compare.","Masukkan sekurang-kurangnya satu pasangan medan untuk dibandingkan."));
+  }
+  if ((artifact?.kind === "message" && !artifact.body) || (artifact?.kind === "url" && !artifact.url)) {
+    chat.panel = "evidence";
+    throw new Error(tr("Add the message excerpt or link you want to check.","Tambah petikan mesej atau pautan untuk disemak."));
   }
   // The conversation API serves every turn. Without consent or available AI it answers with labelled rules,
   // still running the security tools and proposing actions. Consent applies to this turn only.
@@ -368,6 +469,7 @@ async function sendTurn(chat) {
   const connected = chat.mode === "connected";
   const consent = connected && chat.status.ai.available && chat.consent;
   const id = transaction(chat,JSON.stringify([question,artifact,locale,consent]));
+  chat.panel = null;
   if (connected) {
     chat.consent = false;
     const answer = await chatTurn(chat,question,artifact ? [artifact] : [],locale,id,consent);
@@ -390,7 +492,7 @@ async function sendTurn(chat) {
     paint(chat);
     const hint = chat.turns.at(-2)?.guidance?.route;
     const previousRoute = Object.hasOwn(serviceName,hint) ? hint : "auto";
-    const focus = Object.hasOwn(serviceName,triage.route) ? triage.route : "auto";
+    const focus = Object.hasOwn(serviceName,triage.route) ? triage.route : serviceName[focusMode()] ? focusMode() : "auto";
     entry.guidance = await request("/api/assistant","POST",{mode:"offline",locale,question,focus,previous:previousRoute}).catch(() => null);
     if (artifact && isCurrent(chat)) {
       const review = await saveReview(artifact,id);
@@ -416,25 +518,81 @@ function freshConversation(chat) {
   newChat.status = chat.status;
   newChat.statusError = chat.statusError;
   currentChat = newChat;
-  paint(newChat,'[name="question"]');
+  if (path() !== "conversation") navigate("conversation");
+  else {
+    state.menu = false;
+    document.querySelector(".sidebar")?.classList.remove("open");
+    app.querySelector(".menu-toggle")?.setAttribute("aria-expanded","false");
+    paint(newChat,'[name="question"]');
+  }
 }
 
 app.addEventListener("input",event => {
-  if (path() !== "conversation" || !currentChat) return;
+  if (!conversationRoutes.includes(path()) || !currentChat) return;
   const field = event.target;
   if (!field.closest("[data-chat-form=message]") || !field.name) return;
-  if (field.name === "question") currentChat.draft = field.value;
+  if (field.name === "question") {
+    currentChat.draft = field.value;
+    field.form.querySelector('[type="submit"]').disabled = !field.value.trim() || !!currentChat.busy;
+  }
   else if (field.name === "consent") currentChat.consent = field.checked;
   else currentChat.fields[field.name] = field.type === "checkbox" ? field.checked : field.value;
 });
 
+app.addEventListener("keydown",event => {
+  const field = event.target;
+  if (event.key === "Escape") {
+    const open = field.closest('[data-chat-form="message"]')?.querySelector("[data-chat-panel][open]");
+    if (open) {
+      event.preventDefault();
+      open.open = false;
+      open.querySelector("summary")?.focus();
+    }
+    return;
+  }
+  if (!field.matches('[data-chat-form="message"] [name="question"]') ||
+      event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!event.repeat && field.value.trim() && !currentChat?.busy) field.form.requestSubmit();
+});
+
+app.addEventListener("scroll",event => {
+  if (currentChat && event.target.matches?.(".cb-chat-scroll")) currentChat.scrollTop = event.target.scrollTop;
+},true);
+
+app.addEventListener("toggle",event => {
+  const detail = event.target;
+  const chat = currentChat;
+  if (!chat || !detail.isConnected) return;
+  if (detail.dataset.chatDetail) {
+    chat.detailState ||= new Set();
+    if (detail.open) chat.detailState.add(detail.dataset.chatDetail);
+    else chat.detailState.delete(detail.dataset.chatDetail);
+  } else if (detail.dataset.chatPanel) {
+    const key = detail.dataset.chatPanel;
+    if (detail.open) {
+      chat.panel = key;
+      detail.parentElement.querySelectorAll("[data-chat-panel][open]").forEach(other => {
+        if (other !== detail) other.open = false;
+      });
+    } else if (chat.panel === key) {
+      chat.panel = null;
+    }
+  }
+},true);
+
 app.addEventListener("change",event => {
   const chat = currentChat;
-  if (path() !== "conversation" || !chat) return;
+  if (!conversationRoutes.includes(path()) || !chat) return;
   const field = event.target;
   if (field.matches("[data-chat-artifact]")) {
-    chat.artifact = field.value;
+    chat.artifact = Object.hasOwn(evidenceKinds,field.value) ? field.value : "";
+    chat.panel = "evidence";
     paint(chat,"[data-chat-artifact]");
+  } else if (field.closest("[data-card-answers]")) {
+    const key = field.closest("[data-card-answers]").dataset.cardAnswers;
+    chat.assessmentChoices ||= new Map();
+    chat.assessmentChoices.set(key,{...chat.assessmentChoices.get(key),[field.name]:field.value});
   } else if (field.closest("[data-chat-form=incident]")) {
     const values = new FormData(field.form);
     chat.exposures = values.getAll("exposures");
@@ -453,8 +611,8 @@ app.addEventListener("submit",event => {
   event.preventDefault();
   event.stopImmediatePropagation();
   if (kind === "message") {
-    perform(chat,tr("Checking your request…","Menyemak permintaan anda…"),() => sendTurn(chat),
-      chat.artifact ? "[data-chat-review] a" : '[name="question"]');
+    const checking = chat.artifact ? tr("Checking your evidence…","Menyemak bukti anda…") : tr("Working on your request…","Memproses permintaan anda…");
+    perform(chat,checking,() => sendTurn(chat),'[name="question"]');
   } else if (kind === "incident" && chat.exposures.length) {
     perform(chat,tr("Saving the reported incident…","Menyimpan laporan insiden…"),async () => {
       const id = transaction(chat,JSON.stringify(["incident",chat.reviewId,chat.exposures,chat.symptom]));
@@ -472,9 +630,26 @@ app.addEventListener("submit",event => {
 app.addEventListener("click",event => {
   const control = event.target.closest("[data-chat-action]");
   const chat = currentChat;
-  if (!control || !chat || path() !== "conversation" || chat.busy) return;
+  if (!control) return;
   const action = control.dataset.chatAction;
-  if (action === "new") return freshConversation(chat);
+  if (action === "new" && state.workspace && !chat?.busy) return freshConversation(chat && isCurrent(chat) ? chat : sessionChat());
+  if (!chat || !conversationRoutes.includes(path()) || chat.busy) return;
+  if (action === "starter") {
+    const prompt = starters[focusMode()][Number(control.dataset.index)];
+    if (!prompt) return;
+    chat.draft = tr(...prompt);
+    chat.panel = null;
+    return paint(chat,'[name="question"]');
+  }
+  if (action === "use-evidence" || action === "use-consent") {
+    chat.panel = null;
+    return paint(chat,'[name="question"]');
+  }
+  if (action === "next-action") {
+    const card = app.querySelector("[data-chat-server-card]");
+    card?.focus({preventScroll:true});
+    return scrollToNode(card,"start");
+  }
   if (action === "print") return window.print();
   if (action === "report") return perform(chat,tr("Preparing report…","Menyediakan laporan…"),() => showReport(chat),"[data-chat-action=print]");
   if (action === "prevention") return perform(chat,tr("Reviewing Secure priorities…","Menyemak keutamaan Secure…"),async () => {
@@ -506,6 +681,7 @@ app.addEventListener("click",event => {
   }
   if (action === "review-invoice" || action === "review-message") {
     chat.artifact = action.slice(7);
+    chat.panel = "evidence";
     return paint(chat,"[data-chat-artifact]");
   }
   if (action === "cancel-complete") chat.confirmTask = null;
@@ -517,7 +693,7 @@ app.addEventListener("click",event => {
       chat.confirmTask = null;
       chat.report = null;
       chat.notice = tr("Completion reported by your business.","Penyelesaian dilaporkan oleh perniagaan anda.");
-    });
+    },"[data-chat-incident]");
     chat.confirmTask = task.id;
   }
   if (action === "dismiss-card" || action === "confirm-card") {
@@ -527,6 +703,11 @@ app.addEventListener("click",event => {
     let edits;
     if (action === "confirm-card" && card.type === "record_assessment") {
       const fields = app.querySelector(`[data-card-answers="${CSS.escape(card.card_id)}"]`);
+      if (fields && !fields.closest("details").open) {
+        fields.closest("details").open = true;
+        fields.querySelector("select")?.focus();
+        return;
+      }
       const chosen = Object.fromEntries([...(fields?.querySelectorAll("select") || [])].filter(item => item.value).map(item => [item.name,item.value]));
       const missing = (card.prefill.questions || []).filter(item => !chosen[item.key]);
       if (missing.length) {
@@ -554,7 +735,9 @@ app.addEventListener("click",event => {
       if (card.type === "open_report") await showReport(chat);
       else chat.report = null;
       chat.notice = tr("Action confirmed.","Tindakan disahkan.");
-    });
+    },card.type === "create_incident" ? "[data-chat-incident]" : card.type === "open_report" ?
+      "[data-chat-action=print]" : "[data-chat-notice]");
   }
-  paint(chat,action === "incident" ? "[data-chat-confirm] input" : action === "follow-up" ? '[name="question"]' : "");
+  paint(chat,action === "incident" ? "[data-chat-confirm] input" :
+    ["follow-up","dismiss-card"].includes(action) ? '[name="question"]' : "");
 });
