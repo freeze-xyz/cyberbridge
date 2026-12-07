@@ -15,6 +15,9 @@ jobs:
       CB_LIVE_AI: 'false'
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The rollback test runs the deployed release (5f86028) from history against new snapshots.
+          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'

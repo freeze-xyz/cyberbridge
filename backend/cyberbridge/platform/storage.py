@@ -13,6 +13,11 @@ from ..core.models import (
 from ..core.repository import InMemoryBusinessRepository
 
 MAX_WORKSPACE_BYTES = 280_000
+# Persisted action dicts keep exactly the Phase 6 field set, so the deployed release can still read
+# snapshots written by later releases (rollback). Recovery step text lives in a sidecar inside the
+# recovery case record, which earlier releases carry through unchanged when they update a case.
+ACTION_FIELDS = ("business_id", "record_id", "title", "status", "incident_id", "finding_id")
+INSTRUCTIONS_KEY = "action_instructions"
 RECORD_FIELDS = {DigitalAsset: "assets", Evidence: "evidence", Finding: "findings", Incident: "incidents", Action: "actions"}
 RecordT = TypeVar("RecordT", bound=OwnedRecord)
 
@@ -76,9 +81,18 @@ def workspace_json(workspace: Workspace) -> str:
         raise TypeError("Unsupported workspace value")
 
     records = asdict(workspace)
+    sidecars: dict[str, dict[str, str]] = {}
     for action in records["actions"]:
-        if action["instructions"] is None:
-            del action["instructions"]
+        instructions = action.pop("instructions")
+        if instructions is not None:
+            if action["incident_id"] not in workspace.recoveries:
+                raise ValueError("Action instructions require their recovery case")
+            sidecars.setdefault(action["incident_id"], {})[action["record_id"]] = instructions
+    records["recoveries"] = {
+        case_id: {key: value for key, value in case.items() if key != INSTRUCTIONS_KEY}
+        | ({INSTRUCTIONS_KEY: sidecars[case_id]} if case_id in sidecars else {})
+        for case_id, case in records["recoveries"].items()
+    }
     payload = json.dumps({"schema": 1, **records}, ensure_ascii=False, separators=(",", ":"), default=encode_datetime)
     if len(payload.encode("utf-8")) > MAX_WORKSPACE_BYTES:
         raise ValueError("This workspace has reached its storage limit")
@@ -98,6 +112,22 @@ def read_workspace(payload: str, business_id: str) -> Workspace:
         profile = BusinessProfile(**data["profile"])
         if data["schema"] != 1 or profile.business_id != business_id:
             raise ValueError("Invalid workspace identity or schema")
+        recoveries, sidecar = {}, {}
+        for case_id, case in data.get("recoveries", {}).items():
+            if not isinstance(case, dict):
+                raise ValueError("Invalid recovery case")
+            stored = case.get(INSTRUCTIONS_KEY, {})
+            if type(stored) is not dict or any(type(key) is not str or type(value) is not str for key, value in stored.items()):
+                raise ValueError("Invalid recovery instructions")
+            sidecar.update({(case_id, key): value for key, value in stored.items()})
+            recoveries[case_id] = {key: value for key, value in case.items() if key != INSTRUCTIONS_KEY}
+        def action(value: dict) -> Action:
+            # Accept the interim Phase 8 inline key, then prefer the rollback-safe sidecar.
+            fields = {key: value[key] for key in ACTION_FIELDS if key in value}
+            if set(value) - set(ACTION_FIELDS) - {"instructions"}:
+                raise ValueError("Unexpected action field")
+            instructions = sidecar.get((value.get("incident_id"), value.get("record_id")), value.get("instructions"))
+            return Action(**fields | {"status": ActionStatus(value["status"]), "instructions": instructions})
         workspace = Workspace(
             profile=profile, onboarding=data.get("onboarding", {}),
             assets=tuple(DigitalAsset(**(value | {"kind": AssetKind(value["kind"])}))
@@ -111,13 +141,12 @@ def read_workspace(payload: str, business_id: str) -> Workspace:
             incidents=tuple(Incident(**(value | {"finding_ids": tuple(value.get("finding_ids", [])),
                                                 "status": IncidentStatus(value["status"])}))
                             for value in data.get("incidents", [])),
-            actions=tuple(Action(**(value | {"status": ActionStatus(value["status"])}))
-                          for value in data.get("actions", [])),
+            actions=tuple(action(value) for value in data.get("actions", [])),
             assessments=tuple(Assessment(**value) for value in data.get("assessments", [])),
             asset_receipts=data.get("asset_receipts", {}),
             secure=data.get("secure", {}),
             investigations=data.get("investigations", {}),
-            recoveries=data.get("recoveries", {}),
+            recoveries=recoveries,
         )
         if any(record.business_id != business_id for name in RECORD_FIELDS.values()
                for record in getattr(workspace, name)):
