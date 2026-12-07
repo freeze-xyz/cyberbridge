@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 import os
+from time import monotonic
 import re
 from typing import Protocol
 
@@ -83,6 +84,7 @@ class PilotSettings:
 
 class PilotLedger(Protocol):
     def mutate_ai_ledger(self, scope: BusinessScope, change: Callable[[dict], dict]) -> None: ...
+    def read_ai_ledger(self, scope: BusinessScope) -> dict: ...
 
 
 def provider(settings: PilotSettings) -> AIProvider:
@@ -108,6 +110,15 @@ class Pilot:
         self.settings = settings
         self.ledger = ledger
         self.make_provider = make_provider
+
+    def summary(self, scope: BusinessScope) -> dict:
+        """Deployment-wide allowance. Counters live in the retained data table, so redeployments do not reset them."""
+        attempts = self.ledger.read_ai_ledger(scope)
+        reserved = sum(max(item["reserved"], item.get("estimated") or 0) for item in attempts.values())
+        stopped = any(item["status"] == "token_envelope" for item in attempts.values())
+        return {"attempts_used": len(attempts), "attempts_limit": self.settings.requests,
+                "attempts_remaining": 0 if stopped else max(0, self.settings.requests - len(attempts)),
+                "reserved_micro_usd": reserved, "budget_micro_usd": self.settings.budget, "stopped": stopped}
 
     def invoke(self, scope: BusinessScope, request_id: str, feature: str, *, category: str | None = None) -> tuple[object, dict]:
         if feature in guidance.ROUTES and category is None:
@@ -140,8 +151,13 @@ class Pilot:
         self.ledger.mutate_ai_ledger(scope, reserve)
         usage = None
         status = "failed"
+        latency = None
         try:
-            advice = self.make_provider().advise(request)
+            started = monotonic()
+            try:
+                advice = self.make_provider().advise(request)
+            finally:
+                latency = int((monotonic() - started) * 1000)
             usage = advice.usage
             if advice.simulated or usage is None:
                 raise AIProviderError("A live, metered Bedrock response was not returned.", "invalid_response")
@@ -154,7 +170,7 @@ class Pilot:
                 raise AIProviderError("The Bedrock result did not match the supported evidence schema.", "invalid_response") from None
             status = "validated"
             return result, {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-                            "estimated_micro_usd": self.settings.estimate(usage)}
+                            "estimated_micro_usd": self.settings.estimate(usage), "latency_ms": latency}
         except AIProviderError as error:
             usage = error.usage or usage
             status = error.code
@@ -168,7 +184,7 @@ class Pilot:
             def complete(attempts):
                 record = attempts[key] | {"status": status, "estimated": self.settings.estimate(usage) if usage else None,
                                           "input_tokens": usage.input_tokens if usage else None,
-                                          "output_tokens": usage.output_tokens if usage else None}
+                                          "output_tokens": usage.output_tokens if usage else None, "latency_ms": latency}
                 return attempts | {key: record}
 
             self.ledger.mutate_ai_ledger(scope, complete)

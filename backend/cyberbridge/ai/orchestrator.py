@@ -104,6 +104,15 @@ def business_context(workspace, module: str) -> ContextPack:
 
 # ---------------------------------------------------------------- Code-owned synthetic scenarios (the only model inputs)
 SCENARIOS = {
+    "account_exposure": {"label": "Fictional account exposure: Secure gap, Verify phishing signs and a Recover incident",
+                         "module": "recover", "business": {"sector": "professional", "essential_assets": 1},
+                         "steps": ["Secure: the self-assessment reports no second sign-in step on staff email.",
+                                   "Verify: a message review observed a sender mismatch, urgency and a request for passwords.",
+                                   "Recover: the business reported an unexpected sign-in after sharing credentials."],
+                         "evidence": [("self_reported_gap", "secure_issue", "mfa", ["mfa", "high"]),
+                                      ("observed_review_indicator", "investigation", "message", ["sender_mismatch", "urgency", "secrets"]),
+                                      ("user_reported_incident", "incident", "account", ["account", "credentials", "login", "admin"])],
+                         "exposures": ["credentials"], "symptoms": ["login"], "category": "account"},
     "secure": {"label": "Fictional clinic: MFA and backup gaps with practice website findings",
                "business": {"sector": "health", "essential_assets": 2},
                "evidence": [("self_reported_gap", "secure_issue", "mfa", ["mfa", "high"]),
@@ -123,19 +132,27 @@ SCENARIOS = {
 }
 
 
-def scenario(module: str) -> ContextPack:
-    spec = SCENARIOS[module] if module in SCENARIOS else None
+def scenario(key: str) -> ContextPack:
+    spec = SCENARIOS[key] if key in SCENARIOS else None
     if spec is None:
         raise ValueError("Choose a built-in synthetic scenario")
-    found = [(f"synthetic-{module}-{index}", signal, kind, topic, codes)
+    module = spec.get("module", key)
+    found = [(f"synthetic-{key.replace('_', '-')}-{index}", signal, kind, topic, codes)
              for index, (signal, kind, topic, codes) in enumerate(spec["evidence"], 1)]
-    emergency = _emergency(spec["exposures"], spec["symptoms"], spec["category"]) if module == "recover" else ()
+    emergency = _emergency(spec["exposures"], spec["symptoms"], spec["category"]) if "category" in spec else ()
     return _pack(module, found, dict(spec["business"]), emergency)
 
 
 # ---------------------------------------------------------------- Rule-based guidance
 def _rule_text(module: str, source: dict, signal: str) -> tuple[str, str]:
-    topic = source["topic"]
+    """Code-owned text chosen by the kind of evidence, so mixed scenarios read correctly."""
+    topic, kind = source["topic"], source["kind"]
+    if kind == "secure_issue":
+        module = "secure"
+    elif kind == "investigation":
+        module = "verify"
+    elif kind == "incident":
+        module = "recover"
     if signal == "controlled_demo_indicator":
         rule = web_assessment.RULES_BY_SLUG.get(topic)
         return (f"The practice website showed a gap in {topic.replace('_', ' ')}. This was not observed on your website.",
@@ -234,7 +251,8 @@ def run_pilot(pack: ContextPack, pilot, scope, request_id: str) -> dict:
         return _resolve(_deterministic(pack, "pilot_limit" if isinstance(error, PilotLimit) else "duplicate_attempt"), pack)
     except AIProviderError as error:
         return _resolve(_deterministic(pack, f"provider_{error.code}"), pack)
-    return _resolve(candidate, pack) | {"usage": usage, "model_id": pilot.settings.model}
+    return _resolve(candidate, pack) | {"usage": usage, "model_id": pilot.settings.model,
+                                        "inference_profile": pilot.settings.model, "calling_region": "ap-southeast-5"}
 
 
 def difference(baseline: dict, ai: dict) -> dict:

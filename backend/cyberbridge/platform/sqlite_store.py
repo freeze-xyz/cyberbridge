@@ -113,6 +113,24 @@ class SQLiteStore:
         with self._connection() as connection:
             connection.execute("DELETE FROM evidence_images WHERE expires <= ?", (now,))
 
+    def read_ai_ledger(self, scope: BusinessScope) -> dict:
+        """Read-only view of the shared pilot ledger for an active member."""
+        with self._connection() as connection:
+            member = connection.execute(
+                "SELECT 1 FROM memberships WHERE actor_id = ? AND business_id = ? AND active = 1",
+                (scope.actor_id, scope.business_id),
+            ).fetchone()
+            if member is None:
+                raise AccessDenied("Business access denied")
+            row = connection.execute("SELECT data FROM ai_pilot WHERE id = 1").fetchone()
+        try:
+            attempts = json.loads(row[0]) if row else {}
+        except (ValueError, TypeError):
+            raise StoreUnavailable("The AI pilot ledger is unavailable") from None
+        if type(attempts) is not dict:
+            raise StoreUnavailable("The AI pilot ledger is unavailable")
+        return attempts
+
     def mutate_ai_ledger(self, scope: BusinessScope, change) -> None:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")

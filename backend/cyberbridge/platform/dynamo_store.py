@@ -92,6 +92,19 @@ class DynamoStore:
                 raise AccessDenied("Business access denied") from None
             raise
 
+    def read_ai_ledger(self, scope: BusinessScope) -> dict:
+        """Read-only, strongly consistent view of the shared pilot ledger for an active member."""
+        if self.membership(scope.actor_id) != Membership(scope.business_id, True):
+            raise AccessDenied("Business access denied")
+        current = self._call("get_item", TableName=self.table_name, Key=AI_LEDGER, ConsistentRead=True).get("Item")
+        try:
+            attempts = json.loads(current["data"]["S"]) if current else {}
+        except (ValueError, TypeError, KeyError):
+            raise StoreUnavailable("The AI pilot ledger is unavailable") from None
+        if type(attempts) is not dict:
+            raise StoreUnavailable("The AI pilot ledger is unavailable")
+        return attempts
+
     def mutate_ai_ledger(self, scope: BusinessScope, change) -> None:
         for _ in range(4):
             if self.membership(scope.actor_id) != Membership(scope.business_id, True):

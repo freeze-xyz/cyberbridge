@@ -237,7 +237,9 @@ class AssistantTests(unittest.TestCase):
         accepted = self.send(live("b"))
         self.assertEqual("inferred", accepted.data["step_provenance"])
         self.assertEqual(["fixture-secure"], accepted.data["basis_ids"])
-        self.assertEqual({"input_tokens": 900, "output_tokens": 70, "estimated_micro_usd": 1250}, accepted.data["usage"])
+        usage = dict(accepted.data["usage"])
+        self.assertIsInstance(usage.pop("latency_ms"), int)  # Phase 9: additive latency field.
+        self.assertEqual({"input_tokens": 900, "output_tokens": 70, "estimated_micro_usd": 1250}, usage)
 
     def test_private_upload_stays_offline_and_training_response_uses_png(self):
         endpoint = f"{self.endpoint}/screenshot"

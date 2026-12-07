@@ -735,9 +735,10 @@ app.addEventListener("submit", event => {
   const data = Object.fromEntries(new FormData(form));
   runIn(form,event.submitter,async () => {
     if (form.id === "specialist-scenario") {
-      const body = {module:data.module, mode: data.approved === "on" ? "live_synthetic" : "rule_based"};
+      const body = {scenario:data.scenario, mode: data.approved === "on" ? "live_synthetic" : "rule_based"};
       if (body.mode === "live_synthetic") Object.assign(body,{request_id:requestId(), approved:true});
       state.specialistScenario = await request("/api/ai/scenario","POST",body);
+      if (state.specialistScenario.allowance && state.specialistInfo) state.specialistInfo.allowance = state.specialistScenario.allowance;
       render();
       return;
     }

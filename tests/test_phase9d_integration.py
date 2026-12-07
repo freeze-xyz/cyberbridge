@@ -153,7 +153,7 @@ class RouteTests(IntegrationBase):
         self.assertTrue(any("bank" in text for text in recover["emergency"]), "deterministic emergency guidance is present")
 class SyntheticLiveTests(IntegrationBase):
     def scenario(self, platform, module, mode="live_synthetic", request_id=None, approved=True, status=200):
-        body = {"module": module, "mode": mode}
+        body = {"scenario": module, "mode": mode}
         if mode == "live_synthetic":
             body |= {"request_id": request_id or uuid4().hex, "approved": approved}
         return self.call(platform, "POST", "/api/ai/scenario", body, status=status)
@@ -197,7 +197,7 @@ class SyntheticLiveTests(IntegrationBase):
         self.assertEqual(5, len(model.requests), "the durable ledger stops the sixth attempt before any call")
         with patch.dict(os.environ, {"CB_LIVE_AI": "false"}, clear=True):
             disabled = dispatch(Platform(self.store), self.actor, "POST", "/api/ai/scenario",
-                                {"module": "secure", "mode": "live_synthetic", "request_id": uuid4().hex, "approved": True})
+                                {"scenario": "secure", "mode": "live_synthetic", "request_id": uuid4().hex, "approved": True})
         self.assertEqual(503, disabled.status)
         self.assertEqual("pilot_disabled", disabled.data["code"])
     def test_cumulative_budget_is_enforced_before_the_call(self):
@@ -237,8 +237,72 @@ class SyntheticLiveTests(IntegrationBase):
         shared = uuid4().hex
         platform = Platform(self.store, pilot=self.pilot(model, requests=5))
         self.scenario(platform, "secure", request_id=shared)
-        other = self.call(platform, "POST", "/api/ai/scenario", {"module": "secure", "mode": "live_synthetic",
+        other = self.call(platform, "POST", "/api/ai/scenario", {"scenario": "secure", "mode": "live_synthetic",
                                                                  "request_id": shared, "approved": True}, actor=self.other)
         self.assertEqual("requires_review", other["ai"]["status"], "the same request ID in another tenant is a separate attempt")
+class LiveReadinessTests(IntegrationBase):
+    def test_prompt_states_the_exact_format_and_fits_the_output_limit(self):
+        from cyberbridge.ai import specialists
+        pack = orchestrator.scenario("account_exposure")
+        prepared = orchestrator._prepare(pack, max_tokens=512)
+        system = prepared.request.system
+        for required in ("one JSON object only", "evidence_interpretation", "\"limited\" or \"insufficient\"", "at most 150 characters",
+                         "verified, confirmed"):
+            self.assertIn(required, system)
+        self.assertLessEqual(len(prepared.request.prompt.encode()) + len(system.encode()), 4096)
+        self.assertLessEqual(len(system), 3000)
+        self.assertEqual({"secure_issue", "investigation", "incident"}, {s["kind"] for s in pack.sources.values()})
+        self.assertTrue(pack.emergency, "the account scenario keeps code-owned emergency steps")
+        fenced = Advice("```json\n" + json.dumps(AI_REPLIES["recover"] | {"contextual_risk": [{"statement": "Linked.", "evidence_ids": ["ev1", "ev3"], "uncertainty": "limited"}]}) + "\n```",
+                        MODEL, simulated=False, usage=Usage(10, 10))
+        self.assertEqual("requires_review", specialists.validate_candidate(prepared, fenced)["status"])
+        for bad in ("Here you go: {}", "```json\n{\"a\": 1}\n``` extra", "{} {}"):
+            with self.assertRaises(ValueError):
+                specialists.validate_candidate(prepared, Advice(bad, MODEL, simulated=False))
+    def test_rule_text_follows_evidence_kind_in_the_mixed_scenario(self):
+        baseline = orchestrator.explain(orchestrator.scenario("account_exposure"))
+        texts = [item["statement"] for item in baseline["sections"]["evidence_interpretation"]]
+        self.assertIn("self-assessment", texts[0])
+        self.assertIn("observed in the submitted fields", texts[1])
+        self.assertIn("reported this incident", texts[2])
+    def test_account_exposure_live_run_reports_usage_latency_profile_and_allowance(self):
+        reply = {"evidence_interpretation": [{"statement": "The phishing message likely led to the sign-in because no second step blocked it.",
+                                              "evidence_ids": ["ev1", "ev2", "ev3"], "uncertainty": "limited"}],
+                 "business_impact": [{"statement": "Client email and files on this account may have been read.", "evidence_ids": ["ev3"], "uncertainty": "insufficient"}],
+                 "contextual_risk": [{"statement": "A password reset alone leaves the same gap the attacker used.", "evidence_ids": ["ev1", "ev3"], "uncertainty": "limited"}],
+                 "recommendations": [{"statement": "Secure the account, then add the second sign-in step and reassess.", "evidence_ids": ["ev1", "ev3"], "uncertainty": "limited"}]}
+        model = SampleModel(text=json.dumps(reply), usage=Usage(1500, 300))
+        platform = Platform(self.store, pilot=self.pilot(model))
+        result = self.call(platform, "POST", "/api/ai/scenario", {"scenario": "account_exposure", "mode": "live_synthetic",
+                                                                  "request_id": uuid4().hex, "approved": True})
+        ai = result["ai"]
+        self.assertEqual(("requires_review", MODEL, "ap-southeast-5"), (ai["status"], ai["inference_profile"], ai["calling_region"]))
+        self.assertEqual((1500, 300, 1500 * 1 + 300 * 5), (ai["usage"]["input_tokens"], ai["usage"]["output_tokens"], ai["usage"]["estimated_micro_usd"]))
+        self.assertGreaterEqual(ai["usage"]["latency_ms"], 0)
+        self.assertEqual(4, result["allowance"]["attempts_remaining"])
+        self.assertEqual(result["baseline"]["emergency"], ai["emergency"])
+        self.assertGreater(result["difference"]["cross_evidence_statements"], 0)
+        self.assertEqual(3, len(result["steps"]))
+    def test_allowance_persists_across_redeployments_and_is_shared_by_tenants(self):
+        first = Platform(self.store, pilot=self.pilot(SampleModel("secure")))
+        self.call(first, "POST", "/api/ai/scenario", {"scenario": "secure", "mode": "live_synthetic", "request_id": uuid4().hex, "approved": True})
+        redeployed = Platform(self.store, pilot=self.pilot(SampleModel("secure")))
+        seen = self.call(redeployed, "GET", "/api/ai", actor=self.other)["allowance"]
+        self.assertEqual((1, 4), (seen["attempts_used"], seen["attempts_remaining"]))
+        self.assertIsNone(self.call(Platform(self.store), "GET", "/api/ai")["allowance"], "no allowance while live AI is off")
+    def test_dynamo_ledger_read_is_consistent_and_membership_checked(self):
+        from cyberbridge.core.access import AccessDenied, BusinessScope
+        from cyberbridge.core.models import BusinessProfile
+        from cyberbridge.platform.dynamo_store import DynamoStore
+        from cyberbridge.platform.storage import Workspace
+        from test_production import FakeDynamo
+        store = DynamoStore(FakeDynamo(), "synthetic-table")
+        scope = BusinessScope("alpha", "alice")
+        store.create(scope, Workspace(BusinessProfile("alpha", "Fictional Alpha", "Retail")))
+        self.assertEqual({}, store.read_ai_ledger(scope))
+        store.mutate_ai_ledger(scope, lambda attempts: attempts | {"k": {"reserved": 6656, "status": "reserved"}})
+        self.assertEqual(6656, store.read_ai_ledger(scope)["k"]["reserved"])
+        with self.assertRaises(AccessDenied):
+            store.read_ai_ledger(BusinessScope("alpha", "mallory"))
 if __name__ == "__main__":
     unittest.main()
