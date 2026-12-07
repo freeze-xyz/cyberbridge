@@ -1,4 +1,4 @@
-import {articleList,connectionList,date,englishContent,language,languagePicker,localCode,officialReferences,priorityList,priorityTag,sourceLabel,textList,tr} from "./shared.js";
+import {articleList,connectionList,date,englishContent,language,languagePicker,localCode,officialReferences,priorityList,priorityTag,sourceLabel,textList,tr,workspaceTarget} from "./shared.js";
 
 export function reportPage() {
   return `${intro(tr("Security report","Laporan keselamatan"),
@@ -42,13 +42,18 @@ function reportWebsite(website) {
       ${esc(website.comparison.persisting.length)} ${tr("still present","masih ada")} · ${esc(website.comparison.new.length)} ${tr("new","baharu")}</p>` : ""}`);
 }
 
-function reportDocument(data) {
+export function reportDocument(data, relatedRecords = []) {
+  const evidence = relatedRecords.flatMap(item => {
+    const target = workspaceTarget(item.target);
+    return target ? [`<li><a href="#${target}">${esc(item.label)}</a></li>`] : [];
+  });
   const {report,summary,priorities,connections,secure,improvements,website,verify,recover,articles} = data;
   const overview = data.executive_summary;
   return `<article class="card stack report-sheet" aria-labelledby="report-title">
     <header class="report-heading"><div><h2 id="report-title">${esc(report.business)}</h2><p>${esc(report.sector)} · ${date(report.generated_at)}</p>
       <p class="small">${tr("Security report","Laporan keselamatan")} · v${esc(report.version)}</p></div>${tile("actions")}</header>
     <div class="report-body stack"><p class="notice" lang="en">${esc(report.disclaimer)}</p>${englishContent()}
+    ${evidence.length ? reportSection(tr("Conversation evidence links","Pautan bukti perbualan"),`<ul>${evidence.join("")}</ul>`) : ""}
     ${overview ? `<section class="report-section report-executive stack"><h3>${tr("Executive summary","Ringkasan eksekutif")}</h3>
       <p lang="en"><strong>${esc(overview.headline)}</strong></p>${textList(overview.points,"ul","en")}
       ${overview.first_action ? `<p><strong>${tr("Start with","Mulakan dengan")}:</strong> <span lang="en">${esc(overview.first_action)}</span></p>` : ""}

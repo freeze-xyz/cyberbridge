@@ -31,12 +31,14 @@ const labels = {website:"Website", domain:"Domain", cloud_account:"Cloud account
   user_reported_resolved:"User-reported resolved", reassessment_required:"Reassessment required",
   retained:"Retained", deleted:"Deleted", expired:"Expired"};
 const severityRank = {critical:0, high:1, medium:2, low:3, informational:4};
-const groups = [
-  ["Workspace", [["dashboard","Dashboard","grid"],["assets","Digital Assets","assets"],["actions","Action Center","actions"],
-    ["history","Activity & incidents","activity"]]],
-  ["Services", [["secure","Secure","shield"],["verify","Verify","verify"],["recover","Recover","recover"],
-    ["assistant","AI Assistant","assist"]]],
-  ["", [["settings","Settings","settings"]]],
+const workspaceLinks = [
+  ["dashboard","Dashboard","grid"],["assets","Digital Assets","assets"],["actions","Action Center","actions"],
+  ["history","Activity & incidents","activity"],["knowledge","Knowledge library","assets"],
+  ["assistant","AI Assistant & training","assist"],["assistant-receptionist","Receptionist","assist"],
+];
+const mainLinks = [
+  ["conversation","Conversation","assist"],["secure","Secure","shield"],
+  ["verify","Verify","verify"],["recover","Recover","recover"],["reports","Reports","actions"],
 ];
 const services = [
   ["secure", "Secure", "Understand your current practices", "Review the accounts, software and customer information your team relies on. Get practical follow-up actions.", "Assessment available", "shield"],
@@ -94,7 +96,12 @@ async function startGuest() {
 }
 function endSession() {
   auth.clear();
-  if (guestToken()) { clearGuest(); location.reload(); return; }
+  if (guestToken()) {
+    clearGuest();
+    clearWorkspace({authenticated:false,development:false,production:true,guestEnded:true});
+    navigate("sign-in");
+    return;
+  }
   clearWorkspace({authenticated:false, development:false, production:true});
   navigate("sign-in");
 }
@@ -130,7 +137,8 @@ async function request(url, method = "GET", data) {
   const response = await send(url, options);
   const result = await response.json().catch(() => ({}));
   expired(response, session, url);
-  if (!response.ok) throw new Error(result.error || "This request could not be completed.");
+  if (!response.ok) throw Object.assign(new Error(result.error || "This request could not be completed."),
+    {status:response.status,code:result.code,field:result.field});
   return result;
 }
 async function requestBlob(url) {
@@ -184,7 +192,7 @@ function publicHeader(route) {
   return `<header class="public-header"><div class="wrap">${brand()}<nav class="public-nav" aria-label="Website">
     <a href="#home"${current(route,"home")}>Home</a><a href="#how"${current(route,"how")}>How it works</a>
     <a href="#services"${current(route,"services")}>Services</a></nav><div class="inline">${themeButton()}
-    ${state.session?.authenticated ? link("dashboard","Workspace","compact") : link("sign-in","Sign in","secondary compact")}</div></div></header>`;
+    ${state.session?.authenticated ? link("conversation","Workspace","compact") : link("sign-in","Sign in","secondary compact")}</div></div></header>`;
 }
 
 function serviceCards() {
@@ -224,7 +232,7 @@ function editorialConversation(locale = "en") {
 }
 
 function publicPage(route) {
-  const start = state.session?.authenticated ? "dashboard" : "register";
+  const start = state.session?.authenticated ? "conversation" : "register";
   if (route === "home") return `<section class="hero"><div class="wrap"><div class="hero-copy">
     <span class="eyebrow">For Malaysian small businesses</span><h1>Cybersecurity you can <em>act on.</em></h1>
     <p>Understand the risks around your business accounts, files and website. Get practical next steps in a workspace your team can use without a security specialist.</p>
@@ -254,11 +262,13 @@ function authPage(route) {
   const registering = route === "register";
   const live = state.session?.development;
   if (state.session?.authenticated) return `<section class="wrap auth"><div class="card stack"><h1>Your workspace</h1>
-    <p>You are signed in.</p><div>${link("dashboard","Continue to workspace")}</div></div></section>`;
+    <p>You are signed in.</p><div>${link("conversation","Continue to workspace")}</div></div></section>`;
   return `<section class="wrap auth"><div class="card stack"><span class="eyebrow">${registering ? "Get started" : "Welcome back"}</span>
     <h1>${registering ? "Set up a business workspace" : "Sign in to CyberBridge"}</h1>
     ${production ? `<p class="notice">CyberBridge beta is invite-only. Use made-up business information only. Your administrator creates your account and sends a temporary password by email.</p>
     <p class="small muted">Reloading or closing this tab clears your session here. Sign in again to reopen your saved workspace.</p>
+    ${state.session?.guestEnded ? `<p class="notice" role="status">Your guest session ended. A new guest demo starts with an empty workspace.</p>
+    <div><button class="button secondary" data-event="restart-guest">Start a new guest demo</button></div>` : ""}
     <div><button class="button" data-event="cognito-sign-in">Sign in securely</button></div>`
     : live ? `<p class="notice">Local development mode. These are synthetic accounts for testing. Use made-up business information.</p>
     <div>${Object.entries(state.session.accounts).map(([id,name]) => `<button class="button secondary account-button" data-event="sign-in" data-value="${esc(id)}">
@@ -271,11 +281,15 @@ function appShell(route, content) {
   const workspace = state.workspace;
   const notice = state.notice;
   state.notice = "";
+  const active = route === "assistant-receptionist" ? route :
+    /^(secure|verify|recover|assistant|knowledge)-/.exec(route)?.[1] || route;
+  const navLink = ([href,label,graphic]) => `<a href="#${href}"${current(active,href)}>${icon(graphic)}${label}</a>`;
   return `<div class="app-shell"><aside class="sidebar${state.menu ? " open" : ""}" id="workspace-menu">${brand()}
     <div class="workspace-label">${tile("building")}<strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div>
-    <nav class="sidebar-nav" aria-label="Workspace">${groups.map(([heading, entries]) =>
-    `${heading ? `<span class="nav-caption">${heading}</span>` : ""}${entries.map(([href,label,graphic]) =>
-      `<a href="#${href}"${current(/^(secure|verify|recover|assistant)-/.exec(route)?.[1] || route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
+    <nav class="sidebar-nav" aria-label="Workspace">${mainLinks.map(navLink).join("")}
+    <details class="cb-workspace-links"${workspaceLinks.some(([href]) => href === active) ? " open" : ""}>
+      <summary>Business workspace</summary>${workspaceLinks.map(navLink).join("")}
+    </details>${navLink(["settings","Settings","settings"])}</nav>
     <div class="sidebar-footer"><a href="#home" class="button secondary compact">Website home</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
@@ -524,15 +538,17 @@ function secureWebsite() {
       <p class="small muted">${esc(check.limitation)}</p>${preceding ? `<p class="small muted">${esc(prior.profile)} profile: ${esc(labels[preceding.state])}</p>` : ""}</div>
       ${tag(labels[check.state] || check.state,check.state === "observed")}</article>`;
   }).join("");
-  return `<div class="stack"><p class="notice">Controlled demonstration only. These are actual HTTP and TLS observations from a local fixture. Stored business website addresses are never scanned.</p>
+  return `<div class="stack"><p class="notice">${fixture_available ?
+    "The local fixture shows controlled HTTP and TLS observations. Registered business websites are never scanned." :
+    "Live website checks are unavailable in this workspace. Use the website posture assessment below."}</p>
     ${fixture_available ? `<form id="website-check" class="card stack"><h2>Check the demonstration website</h2>
     <label class="field">Demonstration profile<select name="profile" aria-label="Demonstration profile"><option value="before">Before changes</option>
     <option value="after">After changes</option></select></label><label class="choice"><input type="checkbox" name="authorized" required>
     I authorize a read-only check of the built-in demonstration site.</label>${errorBox()}<div><button class="button" type="submit">Run website check</button></div></form>` :
     empty("The demonstration fixture runs on the local development server.")}
     ${websiteAssessment(state.secure.website_assessment)}
-    ${panel("Website check results",latest ? `<p class="muted small">${esc(latest.profile === "before" ? "Before changes" : "After changes")} · ${formatDate(latest.recorded_at)} · Controlled demonstration</p>
-    ${rows}<p class="notice">A missing header describes one response. It does not prove an exploitable vulnerability.</p>` : empty("Run the before profile, then the after profile to compare observations."))}
+    ${fixture_available || latest ? panel("Website check results",latest ? `<p class="muted small">${esc(latest.profile === "before" ? "Before changes" : "After changes")} · ${formatDate(latest.recorded_at)} · Controlled demonstration</p>
+    ${rows}<p class="notice">A missing header describes one response. It does not prove an exploitable vulnerability.</p>` : empty("Run the before profile, then the after profile to compare observations.")) : ""}
     ${reports.length ? panel("Demonstration history",reports.map(item => record(item.profile === "before" ? "Before changes" : "After changes",
     formatDate(item.recorded_at),tag("Fixture observation"))).join("")) : ""}</div>`;
 }
@@ -551,7 +567,7 @@ function secureEvidence() {
     <option value="">No linked finding</option>${issues.map(item => `<option value="${esc(item.finding_id)}">${esc(item.title)}</option>`).join("")}</select></label>
     <label class="field">Screenshot file<input type="file" name="file" accept="image/png,image/jpeg" required><small>PNG or JPEG. Maximum 2 MiB and 4 megapixels.</small></label>
     <label class="choice"><input type="checkbox" name="redacted" required>I used synthetic data and removed sensitive details.</label>
-    ${errorBox()}<div><button class="button" type="submit">Save screenshot</button></div></form>` : empty("Screenshot intake is available on the local development server.");
+    ${errorBox()}<div><button class="button" type="submit">Save screenshot</button></div></form>` : empty("Screenshot uploads are unavailable in this workspace.");
   const gallery = [...captures].reverse().map(item => `<article class="secure-observation"><div><strong>${esc(item.label)}</strong>
     <p>User-submitted · ${formatDate(item.recorded_at)}${item.status === "retained" ? ` · Expires ${formatDate(item.expires * 1000)}` : ""}</p>
     <p class="small muted">${item.finding_id ? "Linked to a finding" : "No linked finding"} · Pending human review</p></div>
@@ -943,7 +959,7 @@ function render(focus = false) {
   } else if (!state.workspace) {
     app.innerHTML = appShell("onboarding",onboarding());
   } else {
-    const pages = {dashboard, assets, secure, actions, settings, history};
+    const pages = {conversation:() => "",dashboard, assets, secure, actions, settings, history};
     const page = route === "verify" || route.startsWith("verify-") ? verifyPage(route) :
       route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
       route === "assistant" || route.startsWith("assistant-") ? assistantPage(route) :
@@ -979,8 +995,9 @@ function captureOnboarding(form) {
 async function mutation(url, method, data, message) {
   const session = state.session;
   const response = await request(url,method,data);
-  const refreshSecure = !state.secure || url.startsWith("/api/assets") || url.startsWith("/api/actions");
-  const refreshResponse = !state.response || url.startsWith("/api/actions") || url === "/api/secure/assessments";
+  const chatAction = url.startsWith("/api/chat/");
+  const refreshSecure = chatAction || !state.secure || url.startsWith("/api/assets") || url.startsWith("/api/actions");
+  const refreshResponse = chatAction || !state.response || url.startsWith("/api/actions") || url === "/api/secure/assessments";
   const [secureUpdate,responseUpdate] = await Promise.all([
     response.secure || (refreshSecure ? request("/api/secure").then(result => result.secure) : state.secure),
     response.response || (refreshResponse ? request("/api/verify").then(result => result.response) : state.response),
@@ -1030,6 +1047,13 @@ app.addEventListener("click", event => {
       state.specialist = {...state.specialist, [id]: await request("/api/ai/explain","POST",{module:id})};
       render();
     });
+  } else if (action === "restart-guest" && production && state.session?.guestEnded) {
+    runIn(button.closest(".card"),button,async () => {
+      await startGuest();
+      state.session = await request("/api/session");
+      await loadWorkspace();
+      navigate("conversation");
+    });
   } else if (action === "cognito-sign-in") {
     runIn(button.closest(".card"),button,() => auth.signIn());
   } else if (action === "download-evidence") {
@@ -1045,7 +1069,7 @@ app.addEventListener("click", event => {
       await request("/api/dev/sign-in","POST",{account:id});
       state.session = await request("/api/session");
       try { await loadWorkspace(); } catch (error) { state.failure = error.message; }
-      navigate(state.workspace ? "dashboard" : "onboarding");
+      navigate(state.workspace ? "conversation" : "onboarding");
     });
   } else if (action === "sign-out" && production) {
     if (guestToken()) { clearGuest(); location.reload(); }  // Ends this guest workspace; a fresh one starts.
@@ -1136,7 +1160,7 @@ app.addEventListener("submit", event => {
         return;
       }
       await mutation("/api/onboarding","POST",state.onboarding,"Business workspace created.");
-      navigate("dashboard");
+      navigate("conversation");
     } else if (form.id === "asset-form") {
       if (!["website","domain"].includes(data.kind)) delete data.locator;
       const existing = state.asset.record_id;
@@ -1222,11 +1246,16 @@ async function detectProduction() {
         // No sign-in needed: reuse this tab's guest workspace or start a new one.
         if (!guestToken()) await startGuest();
         try { state.session = await request("/api/session"); }
-        catch { clearGuest(); await startGuest(); state.session = await request("/api/session"); }
+        catch (error) {
+          if (error.status !== 401) throw error;
+          clearGuest();
+          await startGuest();
+          state.session = {...await request("/api/session"),renewed:true};
+        }
       } else {
         state.session = auth.signedIn ? await request("/api/session") : {authenticated:false, development:false, production:true};
       }
-      if (outcome === "signed-in") navigate("dashboard");
+      if (outcome === "signed-in") navigate("conversation");
     } else {
       state.session = await request("/api/session");
     }
