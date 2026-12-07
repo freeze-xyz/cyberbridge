@@ -295,3 +295,21 @@ test("protected images and downloads travel with the bearer token and become sho
   const app = fs.readFileSync(path.join(frontend, "app.js"), "utf8");
   assert.doesNotMatch(app, /href="\/api\/secure\/evidence/, "downloads use authorized fetches, not bare links");
 });
+test("the website assessment panel escapes every value and labels provenance and limits", async () => {
+  const {sandbox} = await load({config: null, session: {authenticated: false, development: true, accounts: {}}});
+  sandbox.result = {score: 42, band: "elevated", confidence: "indicative", coverage: {assessed: 15, total: 15},
+    comparison: {previous_profile: "before", score_change: -20, resolved: ["HSTS"], persisting: [], new: ["<img src=x onerror=alert(1)>"]},
+    self_reported: {answer: "yes", differs: true, note: "Observed results and self-reported answers are kept separate."},
+    findings: [{check: "<script>bad()</script>", observation: "o", remediation: "r", priority: "high",
+                owasp: [{id: "A02", title: "Security Misconfiguration"}]}],
+    owasp: {assessed: ["A02", "A04"], not_assessed: ["A03", "A05"]}, statement: "This is not a penetration test."};
+  const html = vm.runInContext("websiteAssessment(result)", sandbox);
+  assert.doesNotMatch(html, /<script>|<img src=x/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /42\/100/);
+  assert.match(html, /A02:2025 Security Misconfiguration · Observed/);
+  assert.match(html, /Self-reported website protection/);
+  assert.match(html, /Not assessed: A03, A05/);
+  assert.match(html, /not a penetration test/);
+  assert.equal(vm.runInContext("websiteAssessment(null)", sandbox), "");
+});

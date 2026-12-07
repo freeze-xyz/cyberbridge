@@ -11,7 +11,7 @@ from ..core.context import BusinessSecurityContextEngine
 from ..core.models import Action, ActionStatus, Evidence
 from ..core.modules import ModuleRequest, ModuleRunner
 from ..core.validation import identifier
-from ..services import adaptive, captures
+from ..services import adaptive, captures, web_assessment
 from ..services.website_lab import MODES, WebsiteLab
 from . import inputs
 from .activity import WorkspaceActivity
@@ -68,6 +68,14 @@ def recommended_order(issues: dict, evidence_ids: set[str]) -> list[str]:
     return ordered
 
 
+def website_assessment(workspace: Workspace, latest: Assessment | None) -> dict | None:
+    """Interpret stored controlled-target observations. Computed on read, so stored snapshots are unchanged."""
+    website = next((asset for asset in workspace.assets if asset.kind.value == "website"), None)
+    context = {"essential": bool(website and website.importance == "essential"), "sector": workspace.profile.sector}
+    answer = latest.answers.get("website") if latest else None
+    return web_assessment.assess_workspace(workspace.secure.get("website_checks", []), context, answer)
+
+
 class SecureWorkspace:
     def __init__(self, platform: "Platform", images: SQLiteStore | None, lab: WebsiteLab | None) -> None:
         self.platform = platform
@@ -105,6 +113,7 @@ class SecureWorkspace:
                 "action_order": recommended_order(issues, retained),
                 "captures": gallery, "capture_guides": captures.CAPTURE_GUIDES, "capture_available": self.images is not None,
                 "fixture_available": self.lab is not None, "website_checks": workspace.secure.get("website_checks", []),
+                "website_assessment": website_assessment(workspace, latest),
                 "incident_options": [{"id": item.record_id, "title": item.title}
                                      for item in workspace.incidents if item.record_id in workspace.recoveries],
                 "analysis_fixture": synthetic_fixture(), "history": workspace.secure.get("history", [])}

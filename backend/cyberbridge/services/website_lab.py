@@ -109,6 +109,11 @@ def _handler(https: bool, redirect_port: int = 0):
                 if https and self.path == "/before":
                     self.send_header("Set-Cookie", "fixture=example")
                     self.send_header("Server", "CyberBridge-Demonstration/1.0")
+                    # Synthetic disclosure indicators for the controlled demonstration only.
+                    self.send_header("X-Powered-By", "FixtureFramework/2.4")
+                    self.send_header("X-Debug-Token", "fixture-debug")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -131,7 +136,10 @@ def _probe(port: int, mode: str, context: ssl.SSLContext | None = None) -> tuple
                   else HTTPConnection(LOOPBACK, port, timeout=2))
     try:
         connection.connect()
-        certificate = connection.sock.getpeercert() if context else {}
+        certificate = dict(connection.sock.getpeercert()) if context else {}
+        if context:
+            cipher = connection.sock.cipher() or ("", "", 0)
+            certificate |= {"tls_version": connection.sock.version() or "", "cipher_name": cipher[0], "cipher_bits": cipher[2]}
         connection.request("HEAD", path, headers={"Connection": "close", "User-Agent": "CyberBridge-Local-Fixture"})
         with connection.getresponse() as response:
             headers = response.getheaders()
@@ -159,9 +167,11 @@ def summarize(mode: str, port: int, http: tuple | None, https: tuple | None, tls
                         "The local demonstration trust anchor does not establish public trust.")]
     expiry = https[2].get("notAfter") if https else None
     if expiry:
-        left = int((ssl.cert_time_to_seconds(expiry) - time()) // 86400)
+        seconds = ssl.cert_time_to_seconds(expiry) - time()
+        left = int(seconds // 86400)
         expiry_date = datetime.fromtimestamp(ssl.cert_time_to_seconds(expiry), UTC).date().isoformat()
         coverage.append(_result("TLS certificate expiry", "attention" if left < 14 else "observed",
+                                f"Expired {expiry_date} UTC." if seconds <= 0 else
                                 f"Expires {expiry_date} UTC ({left} full days remaining).",
                                 "Expiry is for the certificate served in this connection."))
     else:
@@ -216,11 +226,60 @@ def summarize(mode: str, port: int, http: tuple | None, https: tuple | None, tls
         state, observation = "unknown", "An observable cookie could not be parsed."
     coverage.append(_result("Cookie attributes", state, observation,
                             "Cookie names and values are discarded. HttpOnly may be unsuitable for cookies needed by scripts."))
-    banner = any(re.search(r"\d+\.\d+", value) for name in ("server", "x-powered-by") for value in headers.get(name, []))
+    banner = any(re.search(r"\d+\.\d+", value) for name in BANNERS for value in headers.get(name, []))
     coverage.append(_result("Visible version information", "unknown" if not https else "attention" if banner else "observed",
                             "A version-like banner was visible." if banner else "No version-like banner was seen." if https else
                             "No validated response was available.", "A banner is informational. It does not establish a vulnerable version."))
+    coverage.extend(_tls_and_disclosure(https))
     return coverage
+
+
+BANNERS = ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version", "x-generator")
+DEBUG_HEADERS = ("x-debug-token", "x-debug-token-link", "x-sourcemap", "sourcemap", "x-runtime")
+INTERNAL_HEADERS = ("x-backend-server", "x-upstream", "x-served-by", "via", "x-host")
+PRIVATE_ADDRESS = re.compile(r"\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})\b|\.(?:internal|local|lan)\b",
+                             re.IGNORECASE)
+MODERN_TLS = ("TLSv1.2", "TLSv1.3")
+
+
+def _tls_and_disclosure(https: tuple | None) -> list[dict]:
+    """Header-only indicators from the already validated response. Names are kept, values are discarded."""
+    if not https:
+        return [_result(name, "unknown", "No validated response was available.", limitation) for name, limitation in (
+            ("TLS protocol", "Protocol details require a validated TLS connection."),
+            ("Debug or diagnostic headers", "Only response headers are inspected."),
+            ("Internal address disclosure", "Only response headers are inspected."),
+            ("Cross-origin credential policy", "Only response headers are inspected."))]
+    details, headers = https[2], https[1]
+    version, cipher = details.get("tls_version", ""), details.get("cipher_name", "")
+    aead = version == "TLSv1.3" or any(marker in cipher for marker in ("GCM", "CHACHA20", "CCM"))
+    if not version:
+        tls = _result("TLS protocol", "unknown", "The negotiated protocol was not recorded.",
+                      "Protocol details require a validated TLS connection.")
+    else:
+        modern = version in MODERN_TLS and aead
+        tls = _result("TLS protocol", "observed" if modern else "attention",
+                      f"Negotiated {version} with an authenticated-encryption cipher." if modern else
+                      f"Negotiated {version} without a recognized modern configuration.",
+                      "One client negotiation does not list every protocol or cipher the server accepts.")
+    debug = sorted(name for name in DEBUG_HEADERS if name in headers)
+    internal = sorted(name for name in INTERNAL_HEADERS if any(PRIVATE_ADDRESS.search(value) for value in headers.get(name, [])))
+    origins = [value.strip() for value in headers.get("access-control-allow-origin", [])]
+    credentials = any(value.strip().lower() == "true" for value in headers.get("access-control-allow-credentials", []))
+    wildcard = "*" in origins
+    return [
+        tls,
+        _result("Debug or diagnostic headers", "attention" if debug else "observed",
+                f"Diagnostic header names were visible: {', '.join(debug)}." if debug else "No diagnostic headers were seen.",
+                "Header values are discarded. Absence on one route does not cover error pages."),
+        _result("Internal address disclosure", "attention" if internal else "observed",
+                f"Headers referenced an internal address or host: {', '.join(internal)}." if internal else
+                "No internal address was seen in reviewed headers.", "Only reviewed header names are inspected."),
+        _result("Cross-origin credential policy", "attention" if wildcard and credentials else "observed",
+                "A wildcard origin was combined with credentials." if wildcard and credentials else
+                "A wildcard origin was allowed without credentials." if wildcard else "No permissive credentialed origin policy was seen.",
+                "The response to one request without an Origin header is inspected."),
+    ]
 
 
 class WebsiteLab:

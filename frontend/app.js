@@ -439,6 +439,25 @@ function secureFindings() {
     <div>${link("secure","Run reassessment","secondary")}</div></div>`;
 }
 
+function websiteAssessment(result) {
+  if (!result) return "";
+  const bands = {low:"Low",moderate:"Moderate",elevated:"Elevated",high:"High",unknown:"Unknown"};
+  const delta = result.comparison;
+  const list = (title, items) => items.length ? `<p class="small"><strong>${title}:</strong> ${items.map(esc).join(", ")}</p>` : "";
+  const findings = result.findings.map(item => `<article class="secure-observation"><div><strong>${esc(item.check)}</strong>
+    <p>${esc(item.observation)}</p><p>${esc(item.remediation)}</p>
+    <p class="small muted">${item.owasp.map(entry => `${esc(entry.id)}:2025 ${esc(entry.title)}`).join(" · ")} · Observed</p></div>
+    ${tag(`${labels[item.priority] || item.priority} priority`)}</article>`).join("");
+  const reported = result.self_reported ? `<p class="${result.self_reported.differs ? "error" : "notice"}">Self-reported website protection:
+    ${esc(labels[result.self_reported.answer] || result.self_reported.answer)}. ${esc(result.self_reported.note)}</p>` : "";
+  return panel("Website risk assessment",`<p><strong>Observed exposure score: ${esc(result.score)}/100 (${esc(bands[result.band] || result.band)})</strong>
+    · ${esc(result.coverage.assessed)} of ${esc(result.coverage.total)} checks assessed · Confidence: ${esc(result.confidence)}</p>
+    ${delta ? `<p class="small">Compared with the previous ${esc(delta.previous_profile)} run: score change ${esc(delta.score_change > 0 ? `+${delta.score_change}` : delta.score_change)}</p>
+    ${list("Resolved",delta.resolved)}${list("Still open",delta.persisting)}${list("New",delta.new)}` : ""}
+    ${reported}${findings || empty("No observed gaps in the assessed checks.")}
+    <p class="small muted">OWASP Top 10:2025 categories touched by these checks: ${result.owasp.assessed.map(esc).join(", ") || "none"}.
+    Not assessed: ${result.owasp.not_assessed.map(esc).join(", ")}.</p><p class="notice">${esc(result.statement)}</p>`);
+}
 function secureWebsite() {
   const {fixture_available,website_checks} = state.secure;
   const reports = [...website_checks].reverse();
@@ -456,6 +475,7 @@ function secureWebsite() {
     <option value="after">After changes</option></select></label><label class="choice"><input type="checkbox" name="authorized" required>
     I authorize a read-only check of the built-in demonstration site.</label>${errorBox()}<div><button class="button" type="submit">Run website check</button></div></form>` :
     empty("The demonstration fixture runs on the local development server.")}
+    ${websiteAssessment(state.secure.website_assessment)}
     ${panel("Website check results",latest ? `<p class="muted small">${esc(latest.profile === "before" ? "Before changes" : "After changes")} · ${formatDate(latest.recorded_at)} · Controlled demonstration</p>
     ${rows}<p class="notice">A missing header describes one response. It does not prove an exploitable vulnerability.</p>` : empty("Run the before profile, then the after profile to compare observations."))}
     ${reports.length ? panel("Demonstration history",reports.map(item => record(item.profile === "before" ? "Before changes" : "After changes",
