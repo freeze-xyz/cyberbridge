@@ -11,92 +11,8 @@ const heading = (page,text) => page.getByRole("heading",{name:text,exact:true});
 const named = (page,name) => page.getByRole("button",{name,exact:true}).first();
 const shoot = (page,name) => page.screenshot({path:path.join(output,name),animations:"disabled",fullPage:true});
 
-async function proposedContract(browser) {
-  const context = await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:"reduce"});
-  await context.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  const page = await context.newPage();
-  const calls = [];
-  let capped = false;
-  let fail = true;
-  let releaseFailure;
-  const failGate = new Promise(resolve => { releaseFailure = resolve; });
-  const id = `chat-${"a".repeat(32)}`;
-  const card = (card_id,title) => ({card_id,type:"open_report",title,description:"Local contract fixture",prefill:{},
-    confirm_label:`Confirm ${title}`,requires_confirmation:true,expires_at:Math.floor(Date.now()/1000)+120});
-  await page.route("**/api/guest/chat/**",async route => {
-    const url = new URL(route.request().url()).pathname;
-    const body = route.request().postDataJSON();
-    calls.push({url,body,guest:route.request().headers()["x-cyberbridge-guest"]});
-    const send = (json,status = 200) => route.fulfill({json,status});
-    if (url.endsWith("/status")) return send({ai:{available:!capped,reason:capped ? "capped" : null,
-      turns_remaining:capped ? 0 : 2,workspace_turns_remaining:capped ? 0 : 1,budget_remaining_usd:null},
-      locales:["en","ms"],limits:{message_chars:1200,turns:12}});
-    if (url.endsWith("/conversations")) return send({conversation_id:id,expires_at:Date.now()+120000,turns:[]});
-    if (url.endsWith("/turns")) {
-      assert.equal(body.consent,true);
-      if (fail) {
-        fail = false;
-        await failGate;
-        return send({error:"Local contract fixture unavailable",code:"unavailable"},503);
-      }
-      const second = calls.filter(call => call.url.endsWith("/turns")).length > 2;
-      if (second) capped = true;
-      return send({turn_id:second ? "turn-2" : "turn-1",mode:second ? "rule_based" : "ai",
-        reason:second ? "capped" : undefined,emergency:{urgent:true,steps:["Local fixture urgent step"]},
-        blocks:[{type:"text",text:"Local contract fixture explanation",evidence:[{alias:"E1",kind:"investigation",provenance:"observed"}]},
-          {type:"tool_result",tool:"Verify",status:second ? "error" : "ok",summary:"Local fixture comparison",
-            provenance:"observed",data:{limitations:["Local fixture limitation"]}}],
-        action_cards:second ? [] : [card("dismiss","first report"),card("keep","second report")],
-        follow_up:second ? undefined : {question:"Fixture question",options:["Fixture follow-up"]},
-        redactions:[{kind:"email",count:1}],usage:second ? undefined : {model_calls:1,input_tokens:30,output_tokens:20,estimated_usd:0.0001},
-        requires_review:true,verification_status:null});
-    }
-    if (url.endsWith("/confirm")) return send({result:"done",workspace:await page.evaluate(() => state.workspace),next_cards:[]});
-    return send({error:"Unexpected local fixture request"},404);
-  });
-  await page.goto(`${origin}/#conversation`);
-  await page.getByText("AI available with consent",{exact:true}).waitFor();
-  await page.getByLabel("What happened?").fill("Fictional contract test");
-  await named(page,"Send message").click();
-  await page.getByText("Rule-based guidance",{exact:true}).waitFor();
-  assert.equal(calls.filter(call => call.url.endsWith("/conversations")).length,0);
-  await page.getByLabel("What happened?").fill("Check these fictional invoice fields");
-  await page.locator("[data-chat-artifact]").selectOption("invoice");
-  await page.locator("[name=previous_bank]").fill("Fictional A");
-  await page.locator("[name=incoming_bank]").fill("Fictional B");
-  await page.getByLabel(/I consent to AI/).check();
-  await named(page,"Send and run Verify").click();
-  await page.getByText("Checking your request…",{exact:true}).waitFor();
-  releaseFailure();
-  await page.getByText("Local contract fixture unavailable",{exact:true}).waitFor();
-  assert.equal(await page.getByLabel("What happened?").inputValue(),"Check these fictional invoice fields");
-  // A second explicit opt-in is required once an attempted request has failed.
-  await page.getByLabel(/I consent to AI/).check();
-  await named(page,"Send and run Verify").click();
-  await page.getByText("AI-generated response",{exact:true}).waitFor();
-  assert.match(await page.locator("[role=log]").innerText(),/Local fixture urgent step[\s\S]*AI-generated response[\s\S]*E1 · Observed/);
-  assert.match(await page.locator("[role=log]").innerText(),/Estimated usage[\s\S]*USD 0\.000100/);
-  const submitted = calls.filter(call => call.url.endsWith("/turns"));
-  assert.equal(submitted[1].body.request_id,submitted[0].body.request_id);
-  assert.equal(submitted[0].body.artifacts[0].incoming.bank,"Fictional B");
-  assert.ok(submitted[0].guest);
-  assert.equal(await page.getByLabel(/I consent to AI/).isChecked(),false);
-  await page.locator("[data-chat-server-card]").first().getByRole("button",{name:"Cancel",exact:true}).click();
-  assert.equal(calls.filter(call => call.url.endsWith("/confirm")).length,0);
-  await named(page,"Confirm second report").click();
-  await page.locator("[data-chat-report] .report-sheet").waitFor();
-  assert.equal(calls.filter(call => call.url.endsWith("/confirm")).length,1);
-  await named(page,"Fixture follow-up").click();
-  assert.equal(await page.getByLabel("What happened?").inputValue(),"Fixture follow-up");
-  await page.getByLabel(/I consent to AI/).check();
-  await named(page,"Send message").click();
-  await page.getByText("AI · limit reached",{exact:true}).waitFor();
-  await page.getByText("Rule-based response",{exact:true}).waitFor();
-  await heading(page,"Verify · Could not complete").waitFor();
-  assert.equal(await page.getByLabel(/I consent to AI/).count(),0);
-  await context.close();
-  console.log("PASS proposed API browser fixtures only, consent, guest header, loading, 503 recovery, stable request ID, evidence, usage, cancel/confirm and cap fallback");
-}
+// The draft-contract fixture that lived here was replaced by examples/release-browser.cjs, which drives the real
+// backend. This file now covers the fallback journey for a backend without /api/chat (release-preview-server.py --no-chat).
 
 async function run() {
   const browser = await chromium.launch({executablePath:process.env.CB_CHROME,headless:true});
@@ -143,7 +59,7 @@ async function run() {
     await page.getByLabel("Sign-in details were shared").check();
     await page.getByLabel("Funds were sent or moved").check();
     await page.getByLabel("Related activity (optional)").selectOption("payment");
-    assert.match(await page.locator("[data-chat-confirm-guidance]").innerText(),/trusted administrator/);
+    assert.match(await page.locator("[data-chat-confirm-guidance]").innerText(),/change the password[\s\S]*sign out all active sessions/);
     await named(page,"Confirm and create incident").click();
     await page.locator("[data-chat-incident]").waitFor();
     assert.equal(writes.filter(route => route.endsWith("/escalate")).length,1);
@@ -212,7 +128,6 @@ async function run() {
     await phone.getByRole("heading",{name:"Laporan keselamatan",exact:true}).waitFor();
     await mobile.close();
     console.log("PASS independent guest, 390px light, 320px without overflow, language toggle and mobile menu");
-    await proposedContract(browser);
   } finally {
     await browser.close();
   }

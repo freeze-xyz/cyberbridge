@@ -175,6 +175,9 @@ class AcceptanceScenario(Base):
                                 say("I have prepared two actions for you to confirm: the finished step and your new answer.")]
         status, third = self.turn(token, chat, "Step one is done and we turned on 2-step verification.", consent=True)
         self.assertEqual(200, status, third)
+        notes = self.script.requests[-2].messages[-1]["content"][0]["text"]
+        self.assertIn(f"Open checklist steps: {step} Secure the affected account", notes, "a single tool round can use step aliases")
+        self.assertIn("Open incidents: i1 account", notes)
         pending = {item["type"]: item for item in third["action_cards"]}
         self.assertEqual(["record_assessment", "update_action"], sorted(item["type"] for item in third["action_cards"]),
                          "the newer reassessment supersedes the earlier follow-up")
@@ -347,6 +350,9 @@ class Caps(Base):
         self.assertEqual(1, len(self.script.requests))
         status = self.call("GET", "/api/guest/chat/status", token=token)[1]["ai"]
         self.assertEqual((False, "limit_reached", 0), (status["available"], status["reason"], status["allowance"]["workspace_remaining"]))
+        later = self.turn(token, chat, "We shared a password")[1]
+        self.assertEqual(("rule_based", "limit_reached"), (later["mode"], later["reason"]), "exhaustion is labelled, not consent")
+        self.assertEqual(1, len(self.script.requests))
 
 
 class GlobalCap(Base):

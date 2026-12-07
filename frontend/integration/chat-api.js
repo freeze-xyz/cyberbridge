@@ -20,7 +20,24 @@ export async function chatStatus(chat) {
   }
 }
 
-export async function chatTurn(chat, message, artifacts, locale, requestId) {
+// Restore this session's latest conversation (reload continuity). The server holds only redacted text.
+export async function restoreConversation(chat) {
+  const {current} = await request("/api/chat/conversations");
+  if (!isCurrent(chat) || !current || chat.id || chat.turns.length) return;
+  chat.id = current.conversation_id;
+  chat.expires = current.expires_at;
+  chat.turns = current.turns.map(turn => ({question:turn.user_text,answer:turn,locale:turn.locale}));
+  chat.cards = current.cards.filter(card => card.status === "pending");
+  const saved = current.cards.filter(card => card.type === "create_incident" && card.status === "done").at(-1);
+  if (saved && state.response.incidents.some(item => item.id === saved.result_ref)) chat.incidentId = saved.result_ref;
+}
+
+// The server's pending list is authoritative: it drops confirmed and superseded cards.
+export function syncCards(chat, pending) {
+  chat.cards = (pending || []).filter(card => card.status === "pending");
+}
+
+export async function chatTurn(chat, message, artifacts, locale, requestId, consent) {
   if (!chat.id) {
     const conversation = await request("/api/chat/conversations","POST",{locale});
     if (!isCurrent(chat)) return;
@@ -29,13 +46,13 @@ export async function chatTurn(chat, message, artifacts, locale, requestId) {
     chat.expires = conversation.expires_at;
   }
   return request(`/api/chat/conversations/${chat.id}/turns`,"POST",{
-    request_id:requestId, message, locale, consent:true, ...(artifacts.length ? {artifacts} : {})
+    request_id:requestId, message, locale, consent:consent === true, ...(artifacts.length ? {artifacts} : {})
   });
 }
 
-export async function confirmCard(chat, card, id) {
+export async function confirmCard(chat, card, id, edits) {
   return mutation(`/api/chat/conversations/${chat.id}/cards/${encodeURIComponent(card.card_id)}/confirm`,
-    "POST",{request_id:id},"");
+    "POST",{request_id:id,...(edits ? {edits} : {})},"");
 }
 
 export function artifactFrom(kind, fields) {

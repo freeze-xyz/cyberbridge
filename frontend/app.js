@@ -540,12 +540,11 @@ function secureWebsite() {
   }).join("");
   return `<div class="stack"><p class="notice">${fixture_available ?
     "The local fixture shows controlled HTTP and TLS observations. Registered business websites are never scanned." :
-    "Live website checks are unavailable in this workspace. Use the website posture assessment below."}</p>
+    esc(state.secure.website_check?.message || "Website checks are not available in this release. CyberBridge does not scan business websites.")}</p>
     ${fixture_available ? `<form id="website-check" class="card stack"><h2>Check the demonstration website</h2>
     <label class="field">Demonstration profile<select name="profile" aria-label="Demonstration profile"><option value="before">Before changes</option>
     <option value="after">After changes</option></select></label><label class="choice"><input type="checkbox" name="authorized" required>
-    I authorize a read-only check of the built-in demonstration site.</label>${errorBox()}<div><button class="button" type="submit">Run website check</button></div></form>` :
-    empty("The demonstration fixture runs on the local development server.")}
+    I authorize a read-only check of the built-in demonstration site.</label>${errorBox()}<div><button class="button" type="submit">Run website check</button></div></form>` : ""}
     ${websiteAssessment(state.secure.website_assessment)}
     ${fixture_available || latest ? panel("Website check results",latest ? `<p class="muted small">${esc(latest.profile === "before" ? "Before changes" : "After changes")} · ${formatDate(latest.recorded_at)} · Controlled demonstration</p>
     ${rows}<p class="notice">A missing header describes one response. It does not prove an exploitable vulnerability.</p>` : empty("Run the before profile, then the after profile to compare observations.")) : ""}

@@ -196,6 +196,19 @@ class _Tools:
             raise ValueError("Call get_business_context first and use one of its aliases")
         return record
 
+    def open_items(self) -> list[str]:
+        """Coded notes so a single tool round can reference open incidents and checklist steps by alias.
+        Titles are code-owned playbook text. No record IDs or user text."""
+        ws, notes = self.workspace, []
+        incidents = [item for item in ws.incidents if item.record_id in ws.recoveries and item.status.value != "closed"][-3:]
+        if incidents:
+            notes.append("Open incidents: " + "; ".join(
+                f"{self.alias('i', item.record_id)} {ws.recoveries[item.record_id]['category']}" for item in incidents) + ".")
+        steps = [task for task in ws.actions if task.status.value != "done" and task.incident_id in {item.record_id for item in incidents}][:6]
+        if steps:
+            notes.append("Open checklist steps: " + "; ".join(f"{self.alias('t', task.record_id)} {task.title}" for task in steps) + ".")
+        return notes
+
     def run(self, name: str, args: object, selected_by: str) -> tuple[dict, dict]:
         """Return (result for the model, block for the client). Errors become error results, never exceptions."""
         tool = TOOL_BY_NAME.get(name)
@@ -547,8 +560,13 @@ class ChatService:
 
         tools = _Tools(self, workspace, state, raw, locale)
         pilot, reason = self._pilot()
-        if pilot and not consent:
-            pilot, reason = None, "consent_required"
+        if pilot:
+            # An exhausted allowance is reported as such, even though the client then sends no consent.
+            limit = self._availability(scope)["reason"]
+            if limit:
+                pilot, reason = None, limit
+            elif not consent:
+                pilot, reason = None, "consent_required"
         result = None
         if pilot:
             result = self._ai_turn(pilot, scope, conversation_id, request_id, state, tools, redacted, handles, signals, locale)
@@ -647,6 +665,7 @@ class ChatService:
             notes.append("Pasted items: " + ", ".join(f"{handle} ({kind})" for handle, kind in handles) + ".")
         if signals:
             notes.append("Emergency screen raised: " + ", ".join(signals) + ". Emergency steps are already shown.")
+        notes.extend(tools.open_items())
         messages = [*history, {"role": "user", "content": [{"text": f"{redacted}\n\n[CyberBridge notes] {' '.join(notes)}"}]}]
         specs = tuple({key: item[key] for key in ("name", "description", "schema")} for item in TOOLS)
         system = SYSTEM.format(language=LANGUAGE[locale])

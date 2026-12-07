@@ -1,6 +1,6 @@
 import {articleList,englishContent,language,languagePicker,priorityList,sourceLabel,textList,tr,workspaceTarget} from "./shared.js";
 import {reportDocument} from "./reports.js";
-import {artifactFrom,chatStatus,chatTurn,confirmCard,isCurrent,saveIncident,saveReview,sessionChat} from "./chat-api.js";
+import {artifactFrom,chatStatus,chatTurn,confirmCard,isCurrent,restoreConversation,saveIncident,saveReview,sessionChat,syncCards} from "./chat-api.js";
 
 let currentChat;
 const sources = refs => refs?.length ? `<ul class="cb-sources">${refs.map(ref =>
@@ -16,16 +16,17 @@ const incidentFrom = chat => state.response.incidents.find(item => item.id === c
 function allowance(chat) {
   if (chat.mode === "connected") {
     const ai = chat.status.ai;
-    const reasons = {disabled:tr("disabled","dimatikan"),capped:tr("limit reached","had dicapai"),
-      unavailable:tr("temporarily unavailable","tidak tersedia buat sementara waktu")};
-    const reason = Object.hasOwn(reasons,ai.reason) ? reasons[ai.reason] : reasons.unavailable;
-    const figures = [
-      [ai.turns_remaining,tr("shared turns left","giliran bersama berbaki")],
-      [ai.workspace_turns_remaining,tr("workspace turns left","giliran ruang kerja berbaki")],
-      [ai.budget_remaining_usd === null ? null : typeof ai.budget_remaining_usd === "number" ? `USD ${ai.budget_remaining_usd.toFixed(4)}` : null,
-        tr("estimated budget left","anggaran bajet berbaki")]
-    ].filter(([value]) => value !== null && value !== undefined).map(([value,label]) => `${esc(value)} ${esc(label)}`);
-    return `<strong>${ai.available ? tr("AI available with consent","AI tersedia dengan persetujuan") : `AI · ${reason}`}</strong>
+    const usage = ai.allowance;
+    const reason = reasonText(ai.reason);
+    const budget = usage && typeof usage.budget_micro_usd === "number" && typeof usage.reserved_micro_usd === "number" ?
+      `USD ${(Math.max(0,usage.budget_micro_usd - usage.reserved_micro_usd) / 1e6).toFixed(4)}` : null;
+    const figures = usage ? [
+      [usage.attempts_remaining,tr("shared AI calls left","panggilan AI bersama berbaki")],
+      [usage.workspace_remaining,tr("for this workspace","untuk ruang kerja ini")],
+      [budget,tr("estimated budget left","anggaran bajet berbaki")]
+    ].filter(([value]) => value !== null && value !== undefined).map(([value,label]) => `${esc(value)} ${esc(label)}`) : [];
+    return `<strong>${ai.available ? tr("AI available with consent","AI tersedia dengan persetujuan") :
+      `${tr("Rule-based guidance","Panduan berasaskan peraturan")} · ${esc(reason)}`}</strong>
       ${figures.length ? `<span>${figures.join(" · ")}</span>` : ""}`;
   }
   const info = state.specialistInfo;
@@ -38,6 +39,35 @@ function allowance(chat) {
       tr("stopped","dihentikan") : `${esc(usage.attempts_remaining)} ${tr("shared attempts left","percubaan bersama berbaki")}
       ${typeof usage.workspace_remaining === "number" ? ` · ${esc(usage.workspace_remaining)} ${tr("for this workspace","untuk ruang kerja ini")}` : ""}`}</span>` : ""}`;
 }
+
+function reasonText(reason) {
+  const reasons = {
+    conversation_ai_disabled:tr("conversation AI is off in this release","AI perbualan dimatikan dalam keluaran ini"),
+    pilot_disabled:tr("live AI is off","AI langsung dimatikan"),
+    configuration_issue:tr("AI configuration unavailable","konfigurasi AI tidak tersedia"),
+    limit_reached:tr("AI allowance used up","peruntukan AI telah habis"),
+    consent_required:tr("AI not used because consent was not given","AI tidak digunakan kerana tiada persetujuan"),
+    invalid_output:tr("the AI reply did not pass safety checks","balasan AI tidak lulus semakan keselamatan"),
+    ai_incomplete:tr("the AI reply was incomplete","balasan AI tidak lengkap"),
+  };
+  if (Object.hasOwn(reasons,reason)) return reasons[reason];
+  return typeof reason === "string" && reason.startsWith("provider_") ?
+    tr("the AI service did not respond; it was not retried","perkhidmatan AI tidak bertindak balas; tiada cubaan semula") :
+    tr("temporarily unavailable","tidak tersedia buat sementara waktu");
+}
+
+const toolLabels = {
+  get_business_context:["Business records read","Rekod perniagaan dibaca"], check_message:["Verify · message review","Verify · semakan mesej"],
+  check_url:["Verify · link structure","Verify · struktur pautan"], compare_invoice:["Verify · invoice comparison","Verify · perbandingan invois"],
+  triage_incident:["Recover · triage","Recover · triaj"], search_guides:["Guides","Panduan"],
+  propose_incident:["Proposed incident plan","Cadangan pelan insiden"], propose_action_update:["Proposed progress update","Cadangan kemas kini kemajuan"],
+  propose_reassessment:["Proposed Secure reassessment","Cadangan penilaian semula Secure"],
+};
+const toolLabel = name => Object.hasOwn(toolLabels,name) ? tr(...toolLabels[name]) : name;
+const provenanceLabels = {workspace_records:["From your records","Daripada rekod anda"],proposal:["Needs your confirmation","Perlu pengesahan anda"],
+  reference:["CyberBridge guide","Panduan CyberBridge"]};
+const provenanceLabel = value => Object.hasOwn(provenanceLabels,value) ? tr(...provenanceLabels[value]) : sourceLabel(value);
+const answerLabels = {yes:["Yes","Ya"],no:["No","Tidak"],unsure:["Unsure","Tidak pasti"],not_applicable:["Not applicable","Tidak berkaitan"]};
 
 function emergency(steps,locale = "en") {
   return steps?.length ? section(tr("What to do now","Tindakan segera"),textList(steps,"ol",locale),
@@ -53,15 +83,15 @@ function reply(turn,index) {
   const result = answer ? `<div class="inline">${tag(answer.mode === "ai" ?
       tr("AI-generated response","Respons dijana AI") : tr("Rule-based response","Respons berasaskan peraturan"),true)}
     ${tag(tr("Review required","Semakan diperlukan"))}</div>
-    ${answer.reason ? `<p class="small muted">${esc(answer.reason)}</p>` : ""}
+    ${answer.reason ? `<p class="small muted">${esc(reasonText(answer.reason))}</p>` : ""}
     ${answer.blocks.map(block => block.type === "text" ?
-      `<p>${esc(block.text)}</p>${sources(block.evidence)}` :
-      section(`${esc(block.tool)} · ${block.status === "ok" ? tr("Completed","Selesai") : tr("Could not complete","Tidak dapat diselesaikan")}`,
-        `<p>${esc(block.summary)}</p><p class="small muted">${esc(sourceLabel(block.provenance))}</p>${toolDetails(block.data)}`)).join("")}
+      `<p class="cb-chat-reply">${esc(block.text)}</p>${sources(block.evidence)}` :
+      section(`${toolLabel(block.tool)} · ${block.status === "ok" ? tr("Completed","Selesai") : tr("Could not complete","Tidak dapat diselesaikan")}`,
+        `<p>${esc(block.summary)}</p><p class="small muted">${esc(provenanceLabel(block.provenance))}</p>${toolDetails(block.data)}`)).join("")}
     ${answer.follow_up ? section(tr("One more detail","Satu lagi butiran"),`<p>${esc(answer.follow_up.question)}</p><div class="inline">
       ${answer.follow_up.options.map((option,i) => button("follow-up",option,`data-turn="${index}" data-option="${i}"`)).join("")}</div>`) : ""}
-    ${answer.redactions?.length ? `<p class="small muted">${tr("Redacted by the service","Disunting oleh perkhidmatan")} ·
-      ${answer.redactions.map(item => `${esc(item.kind)} × ${esc(item.count)}`).join(", ")}</p>` : ""}
+    ${answer.redactions && Object.keys(answer.redactions).length ? `<p class="small muted">${tr("Redacted by the service","Disunting oleh perkhidmatan")} ·
+      ${Object.entries(answer.redactions).map(([kind,count]) => `${esc(kind.replaceAll("_"," "))} × ${esc(count)}`).join(", ")}</p>` : ""}
     ${answer.usage ? `<p class="small muted">${tr("Estimated usage","Anggaran penggunaan")} · ${esc(answer.usage.model_calls)} ${tr("model calls","panggilan model")}
       · ${esc(answer.usage.input_tokens)} / ${esc(answer.usage.output_tokens)} ${tr("input/output tokens","token input/output")}
       · USD ${Number(answer.usage.estimated_usd).toFixed(6)}</p>` : ""}` :
@@ -91,7 +121,15 @@ function toolDetails(data) {
   const refs = Array.isArray(data.evidence) ? data.evidence.filter(ref => ref && typeof ref.alias === "string") : [];
   const limits = Array.isArray(data.limitations) ? data.limitations.filter(value => typeof value === "string") : [];
   const target = workspaceTarget(data.record_route);
-  return `${rows.length ? `<ul>${rows.map(row => `<li>${esc(row.label)} · ${esc(row.state)}</li>`).join("")}</ul>` : ""}
+  const indicators = Array.isArray(data.indicators) ? data.indicators.filter(item => item && typeof item.title === "string") : [];
+  const steps = Array.isArray(data.steps) ? data.steps.filter(step => step && typeof step.title === "string") : [];
+  const articles = Array.isArray(data.articles) ? data.articles : [];
+  return `${indicators.length ? `<p><strong>${tr("Observed indicators","Petunjuk diperhatikan")}</strong></p>
+      ${textList(indicators.map(item => item.title))}` : ""}
+    ${typeof data.title === "string" && steps.length ? `<p><strong>${esc(data.title)}</strong>${data.urgency ? ` · ${esc(data.urgency)}` : ""}</p>
+      <ol>${steps.map(step => `<li><strong>${esc(step.title)}</strong> · ${esc(step.text)}</li>`).join("")}</ol>` : ""}
+    ${articles.length ? articleList(articles) : ""}
+    ${rows.length ? `<ul>${rows.map(row => `<li>${esc(row.label)} · ${esc(row.state)}</li>`).join("")}</ul>` : ""}
     ${sources(refs)}${textList(limits)}${target ? link(target,tr("Open source record","Buka rekod sumber"),"secondary compact") : ""}`;
 }
 
@@ -119,8 +157,11 @@ function artifactFields(chat) {
     <select data-chat-artifact><option value="">${tr("Text prompt only","Soalan teks sahaja")}</option>
     ${Object.entries(kinds).map(([key,label]) => `<option value="${key}"${key === chat.artifact ? " selected" : ""}>${label}</option>`).join("")}
     </select></label>${fields ? `<div class="stack cb-chat-artifact">${fields}
-    <p class="small muted">${tr("Verify checks the submitted fields offline. Links are never opened. A review can be saved in this workspace.",
-      "Verify menyemak medan dihantar secara luar talian. Pautan tidak dibuka. Semakan boleh disimpan dalam ruang kerja.")}</p></div>` : ""}`;
+    <p class="small muted">${chat.mode === "connected" ?
+      tr("Verify checks the submitted fields offline. Links are never opened. Results appear in this conversation and the pasted content is not stored or sent to AI.",
+        "Verify menyemak medan dihantar secara luar talian. Pautan tidak dibuka. Keputusan dipaparkan dalam perbualan ini dan kandungan yang ditampal tidak disimpan atau dihantar kepada AI.") :
+      tr("Verify checks the submitted fields offline. Links are never opened. A review can be saved in this workspace.",
+        "Verify menyemak medan dihantar secara luar talian. Pautan tidak dibuka. Semakan boleh disimpan dalam ruang kerja.")}</p></div>` : ""}`;
 }
 
 function reviewCard(review,chat) {
@@ -183,9 +224,18 @@ function serverCards(chat) {
     const expired = expireAt > 0 && expireAt <= Date.now();
     const exposures = Array.isArray(card.prefill?.exposures) ? card.prefill.exposures.filter(value =>
       Object.hasOwn(state.response.options.exposures,value)).map(value => state.response.options.exposures[value]) : [];
+    // Secure reassessment: every question is answered by the business before saving. Prefilled answers can be changed.
+    const questions = card.type === "record_assessment" && Array.isArray(card.prefill?.questions) ? card.prefill.questions : [];
+    const answers = questions.length ? `<fieldset class="stack" data-card-answers="${esc(card.card_id)}">
+      <legend>${tr("Your current answers (self-reported)","Jawapan semasa anda (dilaporkan sendiri)")}</legend>
+      ${questions.map(item => `<label class="field">${esc(item.title)}<select name="${esc(item.key)}" required>
+        <option value="">${tr("Choose an answer","Pilih jawapan")}</option>
+        ${Object.entries(answerLabels).map(([value,label]) => `<option value="${value}"${card.prefill.answers?.[item.key] === value ? " selected" : ""}>${tr(...label)}</option>`).join("")}
+        </select></label>`).join("")}</fieldset>` : "";
     // The server remains authoritative for descriptions, edits, expiry and evidence.
     return section(tr("Proposed action","Tindakan dicadangkan"),`<strong>${esc(card.title)}</strong><p>${esc(card.description)}</p>
       ${exposures.length ? `<p><strong>${tr("Reported exposure","Pendedahan dilaporkan")}</strong> · ${esc(exposures.join(", "))}</p>` : ""}
+      ${answers}
       ${expired ? `<p class="notice">${tr("This action has expired. Ask for a fresh next step.","Tindakan tamat tempoh. Minta langkah baharu.")}</p>` :
         `<div class="inline">${button("confirm-card",card.confirm_label || tr("Confirm action","Sahkan tindakan"),
           `data-index="${index}" ${chat.busy ? "disabled" : ""}`)}
@@ -210,7 +260,7 @@ function template(chat) {
   const incident = incidentFrom(chat);
   const latest = [...state.response.incidents].reverse()[0];
   const allowAI = chat.mode === "connected" && chat.status.ai.available;
-  const limit = allowAI ? Math.min(chat.status.limits.message_chars || 1200,1200) : 600;
+  const limit = chat.mode === "connected" ? Math.min(chat.status.limits.message_chars || 1200,1200) : 600;
   const guest = state.session.guest === true;
   return `<div class="stack cb-conversation">
   <div class="page-intro cb-chat-intro"><span class="eyebrow">Secure. Verify. Recover.</span>
@@ -259,7 +309,8 @@ export function mountConversation(main) {
   main.innerHTML = template(chat);
   if (!chat.mode && !chat.checking) {
     chat.checking = true;
-    chatStatus(chat).catch(error => { chat.statusError = error.message; })
+    chatStatus(chat).then(() => chat.mode === "connected" ? restoreConversation(chat) : null)
+      .catch(error => { chat.statusError = error.message; })
       .finally(() => { chat.checking = false; paint(chat); });
   }
 }
@@ -308,18 +359,21 @@ async function sendTurn(chat) {
   if (artifact?.kind === "invoice" && !["bank","amount","reference"].some(key => artifact.previous[key] && artifact.incoming[key])) {
     throw new Error(tr("Enter at least one matching pair of fields to compare.","Masukkan sekurang-kurangnya satu pasangan medan untuk dibandingkan."));
   }
-  const requestedAI = chat.mode === "connected" && chat.status.ai.available && chat.consent;
-  const id = transaction(chat,JSON.stringify([question,artifact,locale,requestedAI]));
-  if (requestedAI) {
+  // The conversation API serves every turn. Without consent or available AI it answers with labelled rules,
+  // still running the security tools and proposing actions. Consent applies to this turn only.
+  const connected = chat.mode === "connected";
+  const consent = connected && chat.status.ai.available && chat.consent;
+  const id = transaction(chat,JSON.stringify([question,artifact,locale,consent]));
+  if (connected) {
     chat.consent = false;
-    const answer = await chatTurn(chat,question,artifact ? [artifact] : [],locale,id);
+    const answer = await chatTurn(chat,question,artifact ? [artifact] : [],locale,id,consent);
     if (!isCurrent(chat)) return;
     if (!answer || !["ai","rule_based"].includes(answer.mode) || !Array.isArray(answer.blocks) ||
         answer.verification_status !== null || answer.requires_review !== true) {
       throw new Error(tr("The service returned an unsupported response.","Perkhidmatan mengembalikan respons yang tidak disokong."));
     }
-    chat.turns.push({question,answer,locale});
-    chat.cards.push(...(answer.action_cards || []));
+    if (!chat.turns.some(item => item.answer?.turn_id === answer.turn_id)) chat.turns.push({question:answer.user_text || question,answer,locale});
+    syncCards(chat,answer.action_cards);
     chatStatus(chat).catch(() => {}).finally(() => paint(chat));
   } else {
     if (question.length > 600) throw new Error(tr("Rule-based guidance accepts up to 600 characters.","Panduan berasaskan peraturan menerima sehingga 600 aksara."));
@@ -466,9 +520,20 @@ app.addEventListener("click",event => {
     const card = chat.cards[Number(control.dataset.index)];
     if (!card || chat.dismissed.has(card.card_id)) return;
     if (action === "dismiss-card") chat.dismissed.add(card.card_id);
-    else return perform(chat,tr("Confirming action…","Mengesahkan tindakan…"),async () => {
+    let edits;
+    if (action === "confirm-card" && card.type === "record_assessment") {
+      const fields = app.querySelector(`[data-card-answers="${CSS.escape(card.card_id)}"]`);
+      const chosen = Object.fromEntries([...(fields?.querySelectorAll("select") || [])].filter(item => item.value).map(item => [item.name,item.value]));
+      const missing = (card.prefill.questions || []).filter(item => !chosen[item.key]);
+      if (missing.length) {
+        chat.error = tr("Answer every Secure question before saving.","Jawab setiap soalan Secure sebelum menyimpan.");
+        return paint(chat,"[data-chat-error]");
+      }
+      edits = {answers:chosen};
+    }
+    if (action === "confirm-card") return perform(chat,tr("Confirming action…","Mengesahkan tindakan…"),async () => {
       const existing = new Set(state.response.incidents.map(item => item.id));
-      const result = await confirmCard(chat,card,transaction(chat,card.card_id));
+      const result = await confirmCard(chat,card,transaction(chat,JSON.stringify([card.card_id,edits || null])),edits);
       if (!["done","already_done"].includes(result.result)) throw new Error(tr("Action confirmation was incomplete.","Pengesahan tindakan tidak lengkap."));
       if (card.type === "create_incident") {
         const added = state.response.incidents.filter(item => !existing.has(item.id));
@@ -477,8 +542,10 @@ app.addEventListener("click",event => {
           chat.reviewId = added[0].investigation_id;
         }
       }
+      if (card.type === "create_incident" && result.card?.result_ref) chat.incidentId = result.card.result_ref;
       chat.dismissed.add(card.card_id);
-      chat.cards.push(...(result.next_cards || []));
+      const next = (result.next_cards || []).filter(item => !chat.cards.some(other => other.card_id === item.card_id));
+      syncCards(chat,[...chat.cards.filter(item => item.card_id !== card.card_id),...next]);
       chat.operation = null;
       if (card.type === "open_report") await showReport(chat);
       else chat.report = null;

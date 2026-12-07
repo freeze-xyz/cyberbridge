@@ -21,6 +21,25 @@ Live conversation inference needs **all** of: `EnableSyntheticAi=true` with an a
 the new `EnableConversationAi=true` parameter (default `false`, sets `CB_CHAT_AI`), and `consent: true` on the turn.
 Until then every turn runs in `rule_based` mode with the same tools, emergency steps and cards.
 
+The integrated frontend (`frontend/integration/conversation.js`, `chat-api.js`) sends every turn to this API when
+`/api/chat/status` exists, passes the user's per-turn consent, restores the current conversation on reload, renders the
+server's pending card list and asks for every Secure answer before confirming a reassessment. It falls back to the older
+receptionist flow only when the chat API is absent (404).
+
+### Prepared live configuration (not active)
+
+| Setting | Release now | Proposed for live activation (separate approval) |
+|---|---|---|
+| `EnableSyntheticAi` / `AiFoundationModel` | `true` / `anthropic.claude-haiku-4-5-20251001-v1:0` (global profile) | unchanged |
+| `EnableConversationAi` | `false` | `true` |
+| `AiMaxRequests` / `AiBudgetMicroUsd` | `100` / `1000000` | unchanged |
+| `AiMaxPerWorkspace` | `3` | `8` (four AI turns per guest) |
+| Model calls per turn, retries | 2, none | unchanged |
+
+Disclosure for the UI and pitch: inputs must be fictional; the Haiku 4.5 global inference profile may process a request
+in any supported AWS Region outside Malaysia; only redacted text, coded context and tool results are sent; pasted
+messages, links and invoices are never sent or stored; AI output needs human review and never verifies anything.
+
 ## Endpoints
 
 All routes also work under `/api/guest/…` with the `x-cyberbridge-guest` header. Bodies are JSON up to 32 KB.
@@ -61,7 +80,7 @@ Invoice  = {supplier?, reference?, amount?, bank?, account?, instructions?}   (s
 Turn = {turn_id, request_id, created_at, locale,
         user_text,                       // redacted copy that was stored and, in AI mode, sent
         mode: "ai" | "rule_based",
-        reason: null | "conversation_ai_disabled" | "pilot_disabled" | "consent_required" | "limit_reached"
+        reason: null | "conversation_ai_disabled" | "pilot_disabled" | "consent_required" | "limit_reached"  // limit_reached wins over consent_required
               | "invalid_output" | "ai_incomplete" | "provider_<code>",
         emergency: {urgent: bool, steps: [string], provenance: "rule_based"},   // show first, never model text
         blocks: [TextBlock | ToolBlock],  // first block is the reply text
@@ -124,7 +143,8 @@ Applies when `EnableConversationAi=true` is approved:
 - Pasted messages, links and invoices stay outside the model context. Tools analyse them offline in the request and
   return only indicator codes, titles, field states and limitations. Raw pasted content is never stored.
 - Business context reaches the model only as fixed codes and opaque aliases (`t1`, `i1`), never record IDs, asset
-  labels or free text.
+  labels or free text. Each AI turn's notes list open incidents and checklist steps by alias with their code-owned
+  titles, so a single tool round can propose a progress update.
 - Tool arguments are validated against strict schemas (enums, handle patterns, no extra fields). Unknown tools,
   bad arguments and calls beyond five per turn return errors and are never executed.
 - Every change is a card that the user confirms. Confirmation calls the existing scoped endpoint with a request ID
