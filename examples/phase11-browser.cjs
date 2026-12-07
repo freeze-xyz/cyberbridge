@@ -10,6 +10,7 @@ const path = require("node:path");
 const {chromium} = require(process.env.CB_PLAYWRIGHT_MODULE || "playwright-core");
 
 const baseline = process.env.CB_UI_BASELINE === "1";
+const premium = !baseline && process.env.CB_PREMIUM_BEFORE !== "1";
 const backend = path.join(process.env.CB_UI_REPO || path.resolve(__dirname,".."),"backend");
 const output = process.env.CB_BROWSER_OUTPUT;
 const sizes = {desktop:{width:1440,height:1000},mobile:{width:390,height:844}};
@@ -18,6 +19,7 @@ const pages = [
   ["dashboard",null], ["secure","Business security self-assessment"], ["verify","Verify"],
   ["recover","Recover"], ["assistant","AI Assistant"], ["assets","Digital Assets"], ["actions","Action Center"],
   ["settings","Settings"], ["assistant-receptionist","Receptionist"], ["reports","Security report"], ["knowledge","Knowledge library"],
+  ["history","Activity and incident history"],
 ];
 const button = (page,name) => page.getByRole("button",{name,exact:true}).first();
 const heading = (page,name) => page.getByRole("heading",{name,exact:true}).first().waitFor();
@@ -52,7 +54,7 @@ async function startServer(database) {
 async function capture(page,device,name) {
   await checkWidth(page,`${device} ${name}`);
   if (output) await page.screenshot({path:path.join(output,`${device}-${name}.png`),animations:"disabled",
-    fullPage:["landing","reports","report-ms"].includes(name)});
+    fullPage:["landing","landing-conversation","reports","report-ms"].includes(name)});
 }
 
 async function checkWidth(page,label) {
@@ -61,6 +63,9 @@ async function checkWidth(page,label) {
 
 async function onboard(page,address,device,writes) {
   await page.goto(`${address}/#sign-in`);
+  await heading(page,"Sign in to CyberBridge");
+  await page.getByRole("button",{name:/Meranti Studio/}).waitFor();
+  await capture(page,device,"sign-in");
   await page.getByRole("button",{name:new RegExp(device === "desktop" ? "Meranti Studio" : "Selat Trading")}).first().click();
   await heading(page,"Set up your business");
   await page.getByLabel("Business name").fill(businessName(device));
@@ -291,12 +296,171 @@ async function verifyReport(page,address,device) {
   await capture(page,device,"reports");
 }
 
+async function exerciseDemo(page,device,apiPosts) {
+  const stage = page.locator("[data-demo-chat]");
+  const launcher = button(page,"Open example conversation");
+  const documentBox = () => stage.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return {left:box.left + window.scrollX,top:box.top + window.scrollY,width:box.width,height:box.height};
+  });
+  const originalBox = await documentBox();
+  const requestsBefore = apiPosts.length;
+  assert.equal(await launcher.getAttribute("aria-expanded"),"false");
+  assert.equal(await stage.locator(".shield-orbit").evaluate(node => getComputedStyle(node).animationName),"shield-orbit");
+  await launcher.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await launcher.count(),0);
+  const closer = button(page,"Close example");
+  assert.equal(await closer.getAttribute("aria-expanded"),"true");
+  await stage.getByRole("region",{name:"Illustrative transcript"}).getByText(/Pause the payment/).waitFor();
+  assert.deepEqual(await documentBox(),originalBox,"opening the example does not shift layout");
+  await capture(page,device,"landing-conversation");
+  await page.keyboard.press("Escape");
+  assert.equal(await launcher.getAttribute("aria-expanded"),"false");
+  assert.equal(await launcher.evaluate(node => node === document.activeElement),true);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await stage.locator(".shield-orbit").evaluate(node => getComputedStyle(node).animationName),"none");
+  await launcher.click();
+  assert.equal(await stage.locator(".demo-turn").first().evaluate(node => getComputedStyle(node).animationName),"none");
+  await closer.click();
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  assert.equal(apiPosts.length,requestsBefore,"the public demonstration makes no API posts");
+  await button(page,"Switch to dark theme").click();
+  await capture(page,device,"dark-landing");
+  await button(page,"Switch to light theme").click();
+}
+
+async function exerciseAssistantChat(page,address,device) {
+  await page.goto(`${address}/#assistant`);
+  await heading(page,"AI Assistant");
+  const form = page.locator("#assistant-ask");
+  const question = form.getByLabel("Your question");
+  const send = button(page,"Ask assistant");
+  const pending = form.getByRole("status");
+  const log = page.getByRole("log",{name:"Workspace conversation"});
+  const expand = button(page,"Expand conversation");
+  const fit = button(page,"Fit conversation");
+  const sample = "How can we protect Google Workspace?";
+  await question.fill(sample);
+
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  let posted;
+  await page.route("**/api/assistant",async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    posted = route.request().postDataJSON();
+    await ready;
+    await route.fallback();
+  },{times:1});
+  try {
+    await send.click();
+    await pending.getByText("Working…").waitFor();
+    assert.equal(await send.isDisabled(),true);
+    await expand.focus();
+    await page.keyboard.press("Space");
+    assert.equal(await fit.getAttribute("aria-expanded"),"true");
+    assert.equal(await question.inputValue(),sample);
+    assert.equal(await pending.isVisible(),true);
+    await capture(page,device,"assistant-loading");
+  } finally { release(); }
+
+  await log.getByText("Offline workspace guidance",{exact:true}).waitFor();
+  assert.equal(posted.mode,"offline");
+  assert.equal(posted.question,sample);
+  await log.getByText("Self-reported",{exact:true}).first().waitFor();
+  await log.getByRole("heading",{name:/Suggested next steps/}).waitFor();
+  assert.equal(await log.locator(".assistant-bubble").evaluate(node => getComputedStyle(node).animationName),"message-in");
+  await capture(page,device,"assistant-answer");
+  await fit.click();
+  assert.equal(await expand.getAttribute("aria-expanded"),"false");
+
+  await page.route("**/api/assistant",route => route.fulfill({status:503,json:{error:"Assistant temporarily unavailable"}}),{times:1});
+  await question.fill("What should I check next?");
+  await send.click();
+  await form.getByRole("alert").getByText("Assistant temporarily unavailable").waitFor();
+  assert.equal(await send.isDisabled(),false);
+  assert.equal(await question.inputValue(),"What should I check next?");
+  assert.equal(await log.locator(".assistant-bubble").count(),1,"only the successful request adds advice");
+  await capture(page,device,"assistant-error");
+  await button(page,"Clear conversation").click();
+  assert.equal(await log.locator(".assistant-bubble").count(),0);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await question.fill(sample);
+  await send.click();
+  await log.getByText("Offline workspace guidance",{exact:true}).waitFor();
+  assert.equal(await log.locator(".assistant-bubble").evaluate(node => getComputedStyle(node).animationName),"none");
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await button(page,"Switch to dark theme").click();
+  await capture(page,device,"dark-assistant");
+  await button(page,"Switch to light theme").click();
+}
+
+async function exerciseSecondaryForms(page,address) {
+  await page.goto(`${address}/#assets`);
+  await button(page,"Add asset").click();
+  await button(page,"Cancel").click();
+  await button(page,"Add asset").click();
+  await page.getByLabel("Asset name").fill("Fictional kiosk");
+  await page.getByLabel("Asset type",{exact:true}).selectOption("device");
+  await button(page,"Save asset").click();
+  await button(page,"Edit Fictional kiosk").click();
+  await page.getByLabel("Asset name").fill("Fictional checkout kiosk");
+  await button(page,"Save asset").click();
+  page.once("dialog",dialog => dialog.accept());
+  await button(page,"Remove Fictional checkout kiosk").click();
+  await page.getByText("Asset removed.",{exact:true}).waitFor();
+
+  await page.goto(`${address}/#secure-findings`);
+  await page.getByLabel("Finding status",{exact:true}).first().selectOption("work");
+  await button(page,"Save finding status").click();
+  await page.getByText("Finding status saved.",{exact:true}).waitFor();
+  await page.goto(`${address}/#secure-evidence`);
+  await heading(page,"Submit a synthetic screenshot");
+  const screenshot = await page.request.get(`${address}/api/assistant/fixture/mfa`);
+  assert.ok(screenshot.ok(),"built-in fictional screenshot is available");
+  await page.getByLabel("Capture category").selectOption("mfa");
+  await page.locator("#capture input[type=file]").setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:await screenshot.body()});
+  await page.getByRole("checkbox",{name:/I used synthetic data/}).check();
+  await button(page,"Save screenshot").click();
+  await page.getByText("Screenshot saved for human review.",{exact:true}).waitFor();
+  const download = page.waitForEvent("download");
+  await button(page,"Download PNG").click();
+  assert.equal((await download).suggestedFilename(),"cyberbridge-evidence.png");
+  await page.getByRole("link",{name:"Open in Assistant",exact:true}).click();
+  await button(page,"Check saved evidence").click();
+  await heading(page,"Screenshot result");
+  await page.goto(`${address}/#secure-evidence`);
+  page.once("dialog",dialog => dialog.accept());
+  await button(page,"Delete screenshot").click();
+  await page.getByText("Screenshot deleted.",{exact:true}).waitFor();
+
+  await page.goto(`${address}/#verify-url`);
+  await page.getByLabel("Suspicious URL").fill("https://example.invalid/fictional-invoice");
+  await button(page,"Review and save").click();
+  await page.waitForURL("**/#verify-case-*");
+  page.once("dialog",dialog => dialog.accept());
+  await button(page,"Remove saved report").click();
+  await page.getByText("Saved investigation details removed.",{exact:true}).waitFor();
+}
+
 async function inspectDevice(browser,address,device) {
   const page = await browser.newPage({viewport:sizes[device]});
   page.setDefaultTimeout(10000);
   const errors = [];
   const writes = [];
+  const apiPosts = [];
   page.on("pageerror",error => errors.push(error.message));
+  page.on("console",message => {
+    if (message.type() !== "error") return;
+    const text = message.text();
+    const resource = message.location().url;
+    const expected = [
+      // Loopback deliberately has no production configuration. Its fallback can require a session.
+      ["/config.json","401"],["/config.json","404"],["/api/ai","404"],["/api/onboarding","400"],["/api/assistant","503"],
+    ];
+    if (expected.some(([path,status]) => resource === address + path && text.includes(`status of ${status}`))) return;
+    errors.push(`Console (${resource.replace(address,"")}): ${text}`);
+  });
   await page.route("**/*",route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -304,9 +468,13 @@ async function inspectDevice(browser,address,device) {
       errors.push(`Unexpected off-origin request: ${url.origin}`);
       return route.abort();
     }
-    if (url.pathname === "/api/ai/scenario" && request.method() === "POST" && request.postDataJSON().mode !== "rule_based") {
-      errors.push("Unexpected live scenario request");
-      return route.abort();
+    if (request.method() === "POST" && url.pathname.startsWith("/api/")) {
+      apiPosts.push(url.pathname);
+      if (["/api/assistant","/api/assistant/screenshot","/api/ai/scenario"].includes(url.pathname) &&
+          request.postDataJSON().mode === "live_synthetic") {
+        errors.push("Unexpected live model request");
+        return route.abort();
+      }
     }
     if (url.pathname === "/api/onboarding" && request.method() === "POST") writes.push(request.postDataJSON());
     return route.continue();
@@ -315,11 +483,19 @@ async function inspectDevice(browser,address,device) {
     await page.goto(address);
     await page.getByRole("heading",{level:1}).waitFor();
     await capture(page,device,"landing");
+    if (premium) await exerciseDemo(page,device,apiPosts);
     if (!baseline) {
       await checkContrast(page);
       await page.setViewportSize({width:320,height:760});
       await checkWidth(page,"320px landing");
       await page.setViewportSize(sizes[device]);
+      await page.getByRole("link",{name:"How it works",exact:true}).first().click();
+      await heading(page,"A clear path from questions to actions");
+      await page.getByRole("link",{name:"Services",exact:true}).click();
+      await heading(page,"Secure, Verify and Recover");
+      await page.goto(`${address}/#register`);
+      await heading(page,"Set up a business workspace");
+      await capture(page,device,"register");
     }
     await onboard(page,address,device,writes);
     await makeFinding(page,address);
@@ -334,16 +510,24 @@ async function inspectDevice(browser,address,device) {
       }
       if (route === "dashboard") await page.getByText("Self-reported",{exact:true}).first().waitFor();
     }
+    if (premium) {
+      await exerciseAssistantChat(page,address,device);
+      if (device === "desktop") await exerciseSecondaryForms(page,address);
+    }
     if (!baseline) {
       await exerciseIntelligence(page,address,device);
       if (device === "desktop") await createLinkedRecords(page,address);
       await verifyReport(page,address,device);
       await page.setViewportSize({width:320,height:760});
       await capture(page,device,"report-narrow");
+      const sidebar = page.locator("#workspace-menu");
+      assert.equal(await sidebar.isVisible(),false);
       await button(page,"Workspace navigation").click();
+      assert.equal(await sidebar.isVisible(),true);
       assert.equal(await button(page,"Workspace navigation").getAttribute("aria-expanded"),"true");
       await page.keyboard.press("Escape");
       assert.equal(await button(page,"Workspace navigation").getAttribute("aria-expanded"),"false");
+      assert.equal(await sidebar.isVisible(),false);
       assert.equal(await button(page,"Workspace navigation").evaluate(control => control === document.activeElement),true);
       await page.getByRole("link",{name:"Skip to content"}).focus();
       await page.keyboard.press("Enter");
@@ -371,7 +555,8 @@ async function inspectDevice(browser,address,device) {
       assert.equal(await page.locator(".report-sheet").count(),0);
     }
     assert.deepEqual(errors,[]);
-    console.log(`PASS ${device} (${sizes[device].width}px): ${baseline ? "8 baseline routes" : "11 workspace routes, receptionist, knowledge, priorities, scoped reports and language"}, onboarding, assessment, theme and sign-out`);
+    if (premium) console.log(`PASS ${device} premium chat: keyboard, reduced motion, stable example layout, real request, loading, error and recovery`);
+    console.log(`PASS ${device} (${sizes[device].width}px): ${baseline ? "8 baseline routes" : "12 workspace routes, receptionist, knowledge, priorities, scoped reports and language"}, onboarding, assessment, theme and sign-out`);
   } finally {
     await page.close();
   }

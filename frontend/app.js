@@ -21,6 +21,8 @@ const drawings = {
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2m-17-7 1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/>',
   book:'<path d="M12 5c-2-2-5-2-9-1v15c4-1 7-1 9 1 2-2 5-2 9-1V4c-4-1-7-1-9 1Zm0 0v15"/>',
   report:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',
+  expand:'<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
+  contract:'<path d="m6 6 12 12M18 6 6 18"/>',
   arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
   chevron:'<path d="m9 6 6 6-6 6"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -228,29 +230,58 @@ function serviceCards() {
     ${tile(graphic)}<h3>${label}</h3><strong>${title}</strong><p>${description}</p></article>`).join("")}</div>`;
 }
 
-function landingVisual() {
-  const examples = [
-    ["shield","Account access","Review two-step sign-in","Secure"],
-    ["verify","Changed invoice details","Check before paying","Verify"],
-    ["recover","Lost business files","Follow a recovery checklist","Recover"],
-  ];
-  return `<aside class="hero-visual" aria-label="Example workspace">
-    <div class="preview-top"><span class="preview-mark">${icon("shield")}</span><strong>Security overview</strong><span class="preview-label">Example</span></div>
-    <div class="preview-content"><h2>What needs attention?</h2>
-    ${examples.map(([graphic,title,description,label]) => `<div class="visual-row">${tile(graphic)}
-      <div><strong>${title}</strong><small>${description}</small></div><span class="preview-service">${label}</span></div>`).join("")}</div>
-  </aside>`;
+function demoConversation() {
+  const open = state.demoOpen === true;
+  const label = tr("Illustrative demo","Demonstrasi ilustrasi");
+  return `<section class="demo-stage" data-demo-chat aria-labelledby="demo-title">
+    <header class="demo-header"><div class="demo-identity">
+      <span class="demo-mark">${icon("assist")}</span><div><h2 id="demo-title">${tr("CyberBridge Assistant","Pembantu CyberBridge")}</h2>
+      <p>${tr("Example conversation · no live AI","Contoh perbualan · tiada AI langsung")}</p></div>
+    </div><span class="demo-label">${label}</span></header>
+    <div class="demo-body">
+      <div class="demo-cover" data-demo-cover${open ? " hidden" : ""}>
+        <div class="demo-shield" aria-hidden="true"><span class="shield-orbit"></span><span class="shield-core">${icon("shield")}</span></div>
+        <p class="demo-caption">${tr("See how Verify guides a payment decision.","Lihat cara Verify membimbing keputusan pembayaran.")}</p>
+      </div>
+      <div class="demo-dialogue" id="demo-conversation" data-demo-dialogue${open ? "" : " hidden"} tabindex="0"
+        role="region" aria-label="${tr("Illustrative transcript","Transkrip ilustrasi")}">
+        <div class="demo-turn demo-question"><span>${tr("Example question","Contoh soalan")}</span>
+          <p>${tr("A supplier emailed new bank details. Should I pay?","Pembekal menghantar butiran bank baharu melalui e-mel. Patutkah saya bayar?")}</p></div>
+        <div class="demo-turn demo-answer"><span>${tr("Example guidance","Contoh panduan")}</span>
+          <p>${tr("Pause the payment. Call the supplier using a number you already trust to confirm the change.","Tangguhkan bayaran. Hubungi pembekal menggunakan nombor yang anda sudah percayai untuk mengesahkan perubahan.")}</p>
+          <p>${tr("Use Verify to compare invoice fields and record what needs checking.","Gunakan Verify untuk membandingkan medan invois dan merekod perkara yang perlu disemak.")}</p></div>
+      </div>
+    </div>
+    <footer class="demo-footer">
+      <button type="button" class="button demo-toggle" data-event="toggle-demo-chat" aria-controls="demo-conversation" aria-expanded="${open}">
+        <span>${open ? tr("Close example","Tutup contoh") : tr("Open example conversation","Buka contoh perbualan")}</span>${icon(open ? "contract" : "arrow")}
+      </button>
+    </footer>
+  </section>`;
+}
+
+function toggleDemoChat(button) {
+  const stage = button.closest("[data-demo-chat]");
+  const open = button.getAttribute("aria-expanded") !== "true";
+  state.demoOpen = open;
+  stage.querySelector("[data-demo-cover]").hidden = open;
+  stage.querySelector("[data-demo-dialogue]").hidden = !open;
+  button.setAttribute("aria-expanded",open);
+  button.innerHTML = `<span>${open ? tr("Close example","Tutup contoh") : tr("Open example conversation","Buka contoh perbualan")}</span>${icon(open ? "contract" : "arrow")}`;
+  button.focus({preventScroll:true});
 }
 
 function publicPage(route) {
   const start = state.session?.authenticated ? "dashboard" : "register";
-  if (route === "home") return `<section class="hero"><div class="wrap"><div class="hero-copy">
-    <span class="eyebrow"><span class="signal-dot"></span> For Malaysian small businesses</span>
-    <h1>Protect your <em>business online.</em></h1>
-    <p>Secure your business accounts, check suspicious requests and recover from incidents with practical guidance your team can follow.</p>
-    <div class="inline">${link(start,`Open your workspace ${icon("arrow")}`)}${link("how","See how it works","ghost")}</div>
-    </div>${landingVisual()}</div></section>
-    <section class="public-section wrap"><div class="public-section-heading"><h2>Tools for everyday security decisions</h2>
+  if (route === "home") return `<section class="hero"><div class="wrap hero-layout"><div class="hero-copy">
+    <span class="eyebrow">${tr("For Malaysian small businesses","Untuk perniagaan kecil Malaysia")}</span>
+    <h1>${tr("Cybersecurity you can","Keselamatan siber yang boleh anda")} <em>${tr("act on.","tangani.")}</em></h1>
+    <p>${tr("Secure your accounts, check suspicious requests and recover from incidents with practical guidance your team can follow.",
+      "Lindungi akaun, semak permintaan mencurigakan dan pulih daripada insiden dengan panduan praktikal untuk pasukan anda.")}</p>
+    <div class="inline">${link(start,tr("Open your workspace","Buka ruang kerja") + icon("arrow"))}
+      ${link("how",tr("See how it works","Lihat cara ia berfungsi"),"ghost")}</div>
+    </div>${demoConversation()}</div></section>
+    <section class="public-section wrap"><div class="public-section-heading"><h2>One workspace for three security decisions</h2>
     <p class="intro">Start with the problem your business is facing. Secure, Verify and Recover share one workspace.</p></div>${serviceCards()}</section>
     <section class="public-strip"><div class="wrap inline">${tile("lock")}<div><h2>See where results come from</h2>
     <p>CyberBridge shows whether a result came from your answers, an observation, an inference or an independent review.</p></div></div></section>`;
@@ -273,7 +304,14 @@ function authPage(route) {
   const live = state.session?.development;
   if (state.session?.authenticated) return `<section class="wrap auth"><div class="card stack"><h1>Your workspace</h1>
     <p>You are signed in.</p><div>${link("dashboard","Continue to workspace")}</div></div></section>`;
-  return `<section class="wrap auth"><div class="card stack"><span class="eyebrow">${registering ? "Get started" : "Welcome back"}</span>
+  return `<section class="wrap auth auth-layout">
+    <aside class="auth-intro"><span class="auth-mark">${icon("shield")}</span>
+      <h2>${tr("Your business security workspace","Ruang kerja keselamatan perniagaan anda")}</h2>
+      <p>${tr("Assess your practices, review suspicious requests and pick up your recovery actions in one place.",
+        "Nilai amalan anda, semak permintaan mencurigakan dan teruskan tindakan pemulihan di satu tempat.")}</p>
+      <div class="auth-services">${services.map(([route,label,,,graphic]) =>
+        `<span class="inline service-${route}">${icon(graphic)}${label}</span>`).join("")}</div>
+    </aside><div class="card stack"><span class="eyebrow">${registering ? "Get started" : "Welcome back"}</span>
     <h1>${registering ? "Set up a business workspace" : "Sign in to CyberBridge"}</h1>
     ${production ? `<p class="notice">CyberBridge beta is invite-only. Use made-up business information only. Your administrator creates your account and sends a temporary password by email.</p>
     <p class="small muted">Reloading or closing this tab clears your session here. Sign in again to reopen your saved workspace.</p>
@@ -843,7 +881,7 @@ function reportDocument(data) {
     </div></article>`;
 }
 
-function render(focus = false) {
+function render(focus = false, assistantReplyArrived = false) {
   const route = path();
   const publicRoutes = ["home","how","services","sign-in","register"];
   if (publicRoutes.includes(route)) {
@@ -861,7 +899,7 @@ function render(focus = false) {
       route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
       route === "assistant-receptionist" ? receptionistPage() :
       route === "knowledge" || route.startsWith("knowledge-") ? knowledgePage(route) :
-      route === "assistant" || route.startsWith("assistant-") ? assistantPage(route) :
+      route === "assistant" || route.startsWith("assistant-") ? assistantPage(route,assistantReplyArrived) :
       Object.hasOwn(pages,route) ? pages[route]() : dashboard();
     app.innerHTML = appShell(route,page);
   }
@@ -997,15 +1035,19 @@ app.addEventListener("click", event => {
   const button = event.target.closest("[data-event]");
   if (!button) return;
   if (button.dataset.event === "assistant-reset") {
-    const {locale,config,category} = state.assistant;
-    state.assistant = {...newAssistant(),locale,config,category};
+    const {locale,config,category,expanded} = state.assistant;
+    state.assistant = {...newAssistant(),locale,config,category,expanded};
     render();
     document.querySelector("#assistant-ask textarea")?.focus();
     return;
   }
   const id = button.dataset.value;
   const action = button.dataset.event;
-  if (action === "theme") {
+  if (action === "toggle-demo-chat") {
+    toggleDemoChat(button);
+  } else if (action === "assistant-layout") {
+    toggleAssistantLayout(button);
+  } else if (action === "theme") {
     setDisplayTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   } else if (action === "menu") {
     setWorkspaceMenu(!state.menu);
@@ -1117,7 +1159,10 @@ app.addEventListener("input", event => {
 });
 
 app.addEventListener("keydown", event => {
-  if (event.key === "Escape" && state.menu && matchMedia("(max-width:720px)").matches) setWorkspaceMenu(false);
+  if (event.key !== "Escape") return;
+  const demoButton = event.target.closest("[data-demo-chat]")?.querySelector('[data-event="toggle-demo-chat"][aria-expanded="true"]');
+  if (demoButton) toggleDemoChat(demoButton);
+  if (state.menu && matchMedia("(max-width:720px)").matches) setWorkspaceMenu(false);
 });
 
 async function screenshotBase64(file) {
@@ -1275,6 +1320,7 @@ window.addEventListener("hashchange",() => {
   if (path() === "main-content") return;
   state.menu = false;
   if (path() !== "assets") state.asset = null;
+  if (path() !== "home") state.demoOpen = false;
   render(true);
   window.scrollTo(0,0);
 });
