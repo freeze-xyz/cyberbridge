@@ -182,7 +182,10 @@ class Platform:
             secure_update = self.secure.action_changed(workspace, current, status)
             if secure_update is not None:
                 return secure_update
-            actions = tuple(replace(action, status=status) if action is current else action for action in workspace.actions)
+            updated = (self.response.complete_action(workspace, current)
+                       if current.incident_id in workspace.recoveries and status is ActionStatus.DONE
+                       else replace(current, status=status))
+            actions = tuple(updated if action is current else action for action in workspace.actions)
             return replace(workspace, actions=actions)
 
         return self._change(actor_id, update)
@@ -191,6 +194,8 @@ class Platform:
 def present(workspace: Workspace | None) -> dict | None:
     if workspace is None:
         return None
+    from .secure_service import workspace_rules
+
     result = json.loads(workspace_json(workspace))
     for internal in ("schema", "asset_receipts", "evidence", "investigations", "recoveries"):
         result.pop(internal)
@@ -198,11 +203,20 @@ def present(workspace: Workspace | None) -> dict | None:
     result["finding_statuses"] = {item["finding_id"]: item["status"] for item in workspace.secure.get("issues", {}).values()}
     latest = workspace.assessments[-1] if workspace.assessments else None
     previous = workspace.assessments[-2] if len(workspace.assessments) > 1 else None
-    result["coverage"] = {"answered": len(latest.answers) if latest else 0, "total": len(QUESTIONS)}
-    if latest and latest.questionnaire_version > 1:
-        values = tuple(latest.answers.values())
-        result["coverage"] = {"answered": sum(item in ("yes", "no") for item in values), "total": len(values),
-                              "unknown": values.count("unsure"), "not_applicable": values.count("not_applicable")}
+    rules = workspace_rules(workspace)
+    adaptive = next((item for item in reversed(workspace.assessments) if item.questionnaire_version > 1), None)
+    if not adaptive:
+        coverage = {"answered": 0, "total": len(rules)}
+    else:
+        values = tuple(adaptive.answers.get(rule.key) for rule in rules)
+        coverage = {"answered": sum(item in ("yes", "no") for item in values), "total": len(rules),
+                    "unknown": values.count("unsure"), "not_applicable": values.count("not_applicable")}
+        if None in values:
+            coverage["pending"] = values.count(None)
+    result["coverage"] = coverage
+    if latest and latest.questionnaire_version == 1:
+        result["coverage"] = {"answered": len(latest.answers), "total": len(QUESTIONS)}
+        result["adaptive_coverage"] = coverage
     result["improvements"] = {
         "self_reported": [question.title for question in QUESTIONS if latest and previous
                           and latest.answers.get(question.key) == "yes"

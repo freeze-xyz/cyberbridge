@@ -143,6 +143,7 @@ class Action(OwnedRecord):
     status: ActionStatus = ActionStatus.OPEN
     incident_id: str | None = None
     finding_id: str | None = None
+    instructions: str | None = None
 
     def __post_init__(self) -> None:
         OwnedRecord.__post_init__(self)
@@ -152,3 +153,5 @@ class Action(OwnedRecord):
             identifier(self.incident_id, "incident_id")
         if self.finding_id is not None:
             identifier(self.finding_id, "finding_id")
+        if self.instructions is not None:
+            text(self.instructions, "action instructions", 1_200)

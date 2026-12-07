@@ -11,6 +11,7 @@ from ..core.models import AssetKind
 from ..core.validation import identifier
 from . import inputs
 from .activity import WorkspaceActivity
+from .recovery_context import describe_finding
 from .service import MissingRecord
 
 ROUTE_COPY = {
@@ -115,6 +116,11 @@ class WorkspaceAssistant:
                              if len(asset.label) >= 4 and asset.label.casefold() in question.casefold())[:3]
         engine = BusinessSecurityContextEngine(self.platform.access, workspace.business_repository(scope), WorkspaceActivity(workspace))
         context = engine.load(actor, scope.business_id, selected)
+        if route is None:
+            message = guidance.translate(("I can help with security settings, suspicious messages and incident response. Choose a service or ask about one of those topics.",
+                                          "Saya boleh membantu dengan tetapan keselamatan, mesej mencurigakan dan tindak balas insiden. Pilih perkhidmatan atau tanya tentang topik tersebut."), locale)
+            return {"mode": "offline", "route": None, "link": "", "messages": [message], "facts": [], "steps": [],
+                    "step_provenance": "guidance", "basis_ids": [], "uncertainty": "", "usage": None}
         facts, codes = self._ground(route, question.casefold(), workspace, context, locale, case_id)
         has_relevant_evidence = any(fact["link"] not in ("assets", "settings") for fact in facts)
         return self._reply(route, locale, "offline", [guidance.translate(ROUTE_COPY[route], locale)],
@@ -197,7 +203,13 @@ class WorkspaceAssistant:
                                    "self_reported", target))
                 related = [findings[key] for key in incident.finding_ids if key in findings]
                 for item in related[:2]:
-                    facts.append(_fact(item.record_id, item.summary, item.provenance.value, target, item.evidence_ids))
+                    detail = describe_finding(workspace, item, int(time()))
+                    summary = item.summary
+                    if detail["state"] == "reported_resolved":
+                        summary += " " + t("The business later reported it resolved.", "Perniagaan kemudian melaporkan isu ini telah diselesaikan.")
+                    elif item.module_id == "secure" and detail["state"] in ("historical", "needs_reassessment"):
+                        summary += " " + t("Confirm the current setting.", "Sahkan tetapan semasa.")
+                    facts.append(_fact(item.record_id, summary, item.provenance.value, target, item.evidence_ids))
 
         if route in ("secure", "verify"):
             latest = findings.get(topic_id) or max((item for item in findings.values() if item.module_id == "secure"),

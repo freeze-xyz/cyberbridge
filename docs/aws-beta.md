@@ -13,7 +13,7 @@ Browser ──HTTPS──> CloudFront ──(default)──> private S3 bucket (
 | Concern | Decision |
 |---|---|
 | Sign-in | Cognito user pool with `AllowAdminCreateUserOnly`. Authorization code flow with PKCE, no client secret, optional TOTP MFA. One custom scope, `cyberbridge/workspace`. |
-| Tokens | The browser keeps the access token in memory only (one hour at most). A reload asks Cognito again, which signs in silently while its session lasts. Logout clears memory and ends the Cognito session. No refresh token is used. |
+| Tokens | The browser keeps the access token in memory only (one hour at most). Reloading or closing a tab clears its workspace session. Choose **Sign in securely** to start a new PKCE authorization. Cognito may reuse an available hosted session. Logout clears memory and ends the Cognito session. No refresh token is stored or used. |
 | API | REST API, regional, Cognito authorizer that requires an access token with the workspace scope. Stage throttle 10 requests per second, burst 20. Only `GET /health` is public. |
 | Lambda | `lambda_api` accepts REST (payload 1.0) and HTTP API (2.0) events. It requires `token_use=access`, the issuer, the app client ID and the scope. It reads the identity only from authorizer claims, never from headers or the body. `exp` is checked again when it can be read. |
 | Tenant isolation | Actor = SHA-256 of issuer and subject. The business comes from the DynamoDB membership, re-checked inside each transaction with a revision condition. |

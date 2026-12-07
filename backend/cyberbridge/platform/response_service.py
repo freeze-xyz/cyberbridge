@@ -15,6 +15,7 @@ from ..services import recover_playbooks as playbooks
 from ..services import verify_analysis as verify
 from . import inputs
 from .activity import WorkspaceActivity
+from .recovery_context import control_state, describe_finding, recovery_plan
 from .service import BusinessConflict, MissingRecord
 
 if TYPE_CHECKING:
@@ -47,7 +48,7 @@ def _references(value: object, available: set[str], name: str) -> list[str]:
 
 def _retire(record: dict, state: str) -> dict:
     return {key: record[key] for key in ("id", "kind", "asset_ids", "recorded_at", "evidence_id", "finding_id", "receipt", "expires_at")} | {
-        "state": state,
+        "state": state, "receipt_version": record.get("receipt_version", 1),
     }
 
 
@@ -62,19 +63,6 @@ def _expire(workspace: "Workspace", now: int) -> "Workspace":
     if updated == old:
         return workspace
     return replace(workspace, investigations=updated)
-
-
-def _classification(requested: str, exposures: list[str], symptoms: list[str]) -> str:
-    if requested != "guided":
-        return requested
-    for category, exposure, symptom in (
-        ("ransomware", None, "encryption"), ("payment", "money", "payment"), ("data", "data", "data_shared"),
-        ("website", None, "site_change"), ("account", "credentials", "login"),
-        ("account", "account", "locked_out"), ("files", "files", "files_missing"),
-    ):
-        if exposure in exposures or symptom in symptoms:
-            return category
-    raise ValueError("Choose an incident type or add a symptom so the appropriate playbook can be selected")
 
 
 class ResponseWorkspace:
@@ -112,6 +100,8 @@ class ResponseWorkspace:
             receipt = fingerprint([kind, sorted(selected), report])
             existing = workspace.investigations.get(case_id)
             if existing:
+                if kind == "message" and existing.get("receipt_version", 1) == 1:
+                    receipt = fingerprint([kind, sorted(selected), verify.message_report(data["inputs"], legacy_receipt=True)])
                 if existing["receipt"] != receipt:
                     raise BusinessConflict("This request ID already belongs to a different investigation")
                 return workspace
@@ -137,7 +127,7 @@ class ResponseWorkspace:
                 findings = (*findings, *proposed)
             record = {"id": case_id, "kind": kind, "asset_ids": selected, "recorded_at": now_iso(),
                       "evidence_id": evidence.record_id, "finding_id": matching,
-                      "receipt": receipt, "expires_at": now + REPORT_TTL, "state": "active", "report": result}
+                      "receipt": receipt, "receipt_version": 2, "expires_at": now + REPORT_TTL, "state": "active", "report": result}
             return replace(workspace, investigations=workspace.investigations | {case_id: record},
                            evidence=(*workspace.evidence, evidence), findings=findings)
 
@@ -181,14 +171,14 @@ class ResponseWorkspace:
         symptoms = inputs.choices(data["symptoms"], tuple(playbooks.SYMPTOMS), "symptoms")
         resources = inputs.choices(data["resources"], tuple(playbooks.RESOURCES), "resources")
         selected = inputs.choice(data["category"], ("guided", *playbooks.PLAYBOOKS), "incident type")
-        category = _classification(selected, exposures, symptoms)
-        planned = playbooks.plan(category, exposures, symptoms, resources)
+        category = playbooks.categories(selected, exposures, symptoms)[0]
         now = int(time())
 
         def create(scope, workspace):
             workspace = _expire(workspace, now)
             assets = _references(data["asset_ids"], {asset.record_id for asset in workspace.assets}, "assets")
             findings = _references(data["finding_ids"], {item.record_id for item in workspace.findings}, "findings")
+            origin = None
             if investigation_id:
                 origin = workspace.investigations.get(investigation_id)
                 if origin is None:
@@ -204,8 +194,12 @@ class ResponseWorkspace:
                     findings = [*findings, origin["finding_id"]]
             identifiers(tuple(assets), "assets", 16)
             identifiers(tuple(findings), "findings", 10)
-            receipt = fingerprint([category, sorted(assets), sorted(findings), exposures, symptoms, resources, occurred, investigation_id])
             existing = workspace.recoveries.get(case_id)
+            # Old receipts used the selected type (or the first inferred type for guided reports).
+            receipt_type = selected
+            if existing and "selected_category" not in existing and selected == "guided":
+                receipt_type = playbooks.signal_categories(exposures, symptoms)[0]
+            receipt = fingerprint([receipt_type, sorted(assets), sorted(findings), exposures, symptoms, resources, occurred, investigation_id])
             if existing:
                 if existing["receipt"] != receipt:
                     raise BusinessConflict("This request ID already belongs to a different incident")
@@ -219,21 +213,22 @@ class ResponseWorkspace:
             }))
             activity = BusinessSecurityContextEngine(self.platform.access, workspace.business_repository(scope),
                                                      WorkspaceActivity(workspace)).load(actor, scope.business_id, tuple(assets)).activity
+            details = {"id": case_id, "category": category, "selected_category": selected, "asset_ids": assets,
+                       "exposures": exposures, "symptoms": symptoms, "resources": resources, "occurred": occurred or None,
+                       "recorded_at": now_iso(), "investigation_id": investigation_id, "source": source, "receipt": receipt,
+                       "assessment_ids": [], "history": [{"status": "open", "recorded_at": now_iso()}]}
+            planned = recovery_plan(workspace, details, origin, now)
             related_by_topic = {}
             for finding in activity.findings:
-                if finding.module_id == "secure":
+                if finding.module_id == "secure" and (finding.asset_id is None or finding.asset_id in assets):
                     for topic in planned["secure_topics"]:
                         if finding.record_id in (f"adv-{topic}", f"{finding.source_ref}-{topic}"):
                             related_by_topic[topic] = finding.record_id
             related = list(related_by_topic.values())
             related = list(dict.fromkeys([*findings, *related]))[:12]
             incident = Incident(scope.business_id, case_id, playbooks.PLAYBOOKS[category].title, finding_ids=tuple(related))
-            tasks = tuple(Action(scope.business_id, f"response-{case_id.removeprefix('incident-')}-{index}", step["text"],
-                                 incident_id=case_id) for index, step in enumerate(planned["steps"], 1))
-            details = {"id": case_id, "category": category, "asset_ids": assets, "exposures": exposures, "symptoms": symptoms,
-                       "resources": resources, "occurred": occurred or None, "recorded_at": now_iso(),
-                       "investigation_id": investigation_id, "source": source, "receipt": receipt, "assessment_ids": [],
-                       "history": [{"status": "open", "recorded_at": now_iso()}]}
+            tasks = tuple(Action(scope.business_id, f"response-{case_id.removeprefix('incident-')}-{index}", step["title"],
+                                 incident_id=case_id, instructions=step["text"]) for index, step in enumerate(planned["steps"], 1))
             return replace(workspace, incidents=(*workspace.incidents, incident), actions=(*workspace.actions, *tasks),
                            recoveries=workspace.recoveries | {case_id: details})
 
@@ -269,6 +264,14 @@ class ResponseWorkspace:
         selected = detail | {"assessment_ids": [*detail["assessment_ids"], assessment_id]}
         return replace(workspace, recoveries=workspace.recoveries | {case_id: selected})
 
+    @staticmethod
+    def complete_action(workspace: "Workspace", action: Action) -> Action:
+        case = workspace.recoveries[action.incident_id]
+        tasks = [item for item in workspace.actions if item.incident_id == action.incident_id]
+        plan = recovery_plan(workspace, case, workspace.investigations.get(case["investigation_id"]), int(time()))
+        step = plan["steps"][tasks.index(action)]
+        return replace(action, status=ActionStatus.DONE, title=step["title"], instructions=step["text"])
+
     def view(self, workspace: "Workspace") -> dict:
         now = int(time())
         investigations = []
@@ -276,25 +279,42 @@ class ResponseWorkspace:
         asset_labels = {item.record_id: item.label for item in workspace.assets}
         incidents = {item.record_id: item for item in workspace.incidents}
         linked = {item["investigation_id"]: item["id"] for item in workspace.recoveries.values() if item["investigation_id"]}
+        mfa = workspace.secure.get("issues", {}).get("mfa", {})
         for item in workspace.investigations.values():
             if _is_active(item, now):
                 report = {key: value for key, value in item["report"].items() if key != "invoice_key"}
-                investigations.append({key: value for key, value in item.items() if key not in ("receipt", "report")} | {
+                contextual = None
+                if item["kind"] == "message" and any(row["code"] == "secrets" for row in report["indicators"]) and (
+                    mfa and (mfa["asset_id"] is None or mfa["asset_id"] in item["asset_ids"]) and control_state(mfa, now) == "open"
+                ):
+                    contextual = {"id": mfa["finding_id"], "recorded_at": mfa["updated"], "provenance": "self_reported",
+                                  "reason": "Secure records a recent MFA gap for this scope. Ask the administrator to review sign-in alerts and prioritize the second sign-in step."}
+                investigations.append({key: value for key, value in item.items() if key not in ("receipt", "receipt_version", "report")} | {
                     "report": report, "label": INVESTIGATION_LABELS[item["kind"]], "provenance": "observed from submitted fields",
-                    "incident_id": linked.get(item["id"]),
+                    "incident_id": linked.get(item["id"]), "workspace_follow_up": contextual,
                 })
         recoveries = []
         for item in workspace.recoveries.values():
             incident = incidents[item["id"]]
-            planned = playbooks.plan(item["category"], item["exposures"], item["symptoms"], item["resources"])
-            tasks = [{"id": task.record_id, "status": task.status.value, "title": task.title}
-                     for task in workspace.actions if task.incident_id == incident.record_id]
+            origin = workspace.investigations.get(item["investigation_id"])
+            planned = recovery_plan(workspace, item, origin, now)
+            current_tasks = (task for task in workspace.actions if task.incident_id == incident.record_id)
+            tasks = []
+            for index, task in enumerate(current_tasks):
+                step = planned["steps"][index]
+                done = task.status is ActionStatus.DONE
+                title = task.title if done and task.instructions else step["title"]
+                instructions = (task.instructions or task.title) if done else step["text"]
+                tasks.append({"id": task.record_id, "status": task.status.value, "title": title, "instructions": instructions})
+            planned["next_action"] = next((task["title"] for task in tasks if task["status"] != ActionStatus.DONE.value),
+                                          "Review the reported case status")
             recoveries.append({key: value for key, value in item.items() if key != "receipt"} | {
                 "title": incident.title, "status": incident.status.value, "plan": planned, "tasks": tasks,
-                "related_findings": [{"id": key, "summary": findings[key].summary, "provenance": findings[key].provenance.value}
-                                     for key in incident.finding_ids if key in findings],
+                "investigation_available": bool(origin and _is_active(origin, now)),
+                "related_findings": [describe_finding(workspace, findings[key], now) for key in incident.finding_ids if key in findings],
                 "assets": [asset_labels[key] for key in item["asset_ids"] if key in asset_labels],
             })
         return {"investigations": investigations, "incidents": recoveries,
                 "options": {"categories": {key: book.title for key, book in playbooks.PLAYBOOKS.items()},
-                            "exposures": playbooks.EXPOSURES, "symptoms": playbooks.SYMPTOMS, "resources": playbooks.RESOURCES}}
+                            "exposures": playbooks.EXPOSURES, "symptoms": playbooks.SYMPTOMS, "resources": playbooks.RESOURCES,
+                            "immediate": playbooks.IMMEDIATE}}

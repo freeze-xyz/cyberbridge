@@ -203,6 +203,7 @@ function authPage(route) {
   return `<section class="wrap auth"><div class="card stack"><span class="eyebrow">${registering ? "Get started" : "Welcome back"}</span>
     <h1>${registering ? "Set up a business workspace" : "Sign in to CyberBridge"}</h1>
     ${production ? `<p class="notice">CyberBridge beta is invite-only. Use made-up business information only. Your administrator creates your account and sends a temporary password by email.</p>
+    <p class="small muted">Reloading or closing this tab clears your session here. Sign in again to reopen your saved workspace.</p>
     <div><button class="button" data-event="cognito-sign-in">Sign in securely</button></div>`
     : live ? `<p class="notice">Local development mode. These are synthetic accounts for testing. Use made-up business information.</p>
     <div>${Object.entries(state.session.accounts).map(([id,name]) => `<button class="button secondary account-button" data-event="sign-in" data-value="${esc(id)}">
@@ -248,7 +249,7 @@ function orderedActions(data) {
   const priorities = new Map(data.findings.map(finding => [finding.record_id,severityRank[finding.severity]]));
   const order = new Map(state.secure?.action_order.map((id,index) => [id,index]) || []);
   const recovery = new Map((state.response?.incidents || []).flatMap(incident => incident.tasks.map((task,index) =>
-    [task.id, {urgent:0,high:1,prompt:2}[incident.plan.urgency] * 4 + index])));
+    [task.id, {urgent:0,high:1,prompt:2}[incident.plan.urgency] * 6 + index * 2 + Number(incident.plan.priority !== "elevated")])));
   return [...data.actions].sort((first,second) => (Number(first.status === "done") - Number(second.status === "done")) ||
     (recovery.get(first.record_id) ?? 20) - (recovery.get(second.record_id) ?? 20) ||
     (order.get(first.record_id) ?? 100) - (order.get(second.record_id) ?? 100) ||
@@ -257,6 +258,7 @@ function orderedActions(data) {
 
 function dashboard() {
   const data = state.workspace;
+  const coverage = data.adaptive_coverage || data.coverage;
   const latest = data.assessments.at(-1);
   const findings = latest ? data.findings.filter(finding => latest.questionnaire_version === 2
     ? data.finding_statuses[finding.record_id] && data.finding_statuses[finding.record_id] !== "user_reported_resolved"
@@ -264,17 +266,17 @@ function dashboard() {
     .sort((first,second) => severityRank[first.severity] - severityRank[second.severity]) : [];
   const actions = orderedActions(data).filter(action => action.status !== "done");
   const urgent = state.response?.incidents.find(item => item.status !== "closed" && item.plan.urgency === "urgent");
-  const next = urgent ? ["Review your urgent response plan", urgent.title, `recover-case-${esc(urgent.id)}`, "Open Recover"] :
+  const next = urgent ? ["Review your urgent response plan", urgent.plan.next_action || urgent.title, `recover-case-${esc(urgent.id)}`, "Open Recover"] :
     !latest ? ["Start with the self-assessment", "Answer questions about your business and registered assets to identify practical follow-up actions.", "secure", "Start assessment"]
     : actions.length ? ["Review your recommended actions", "Prioritize open tasks and track what your team completes.", "actions", "Open Action Center"]
     : ["Reassess when your practices change", "Use a fresh set of answers to keep the workspace up to date.", "secure", "Reassess practices"];
   return `${intro(data.profile.display_name, `${data.profile.sector} · ${data.onboarding.size || "Business workspace"}`, "Security dashboard")}
-    <section class="dash-hero"><div><span class="eyebrow">Next action</span><h2>${next[0]}</h2><p>${next[1]}</p></div>${link(next[2],next[3])}</section>
+    <section class="dash-hero"><div><span class="eyebrow">Next action</span><h2>${next[0]}</h2><p>${esc(next[1])}</p></div>${link(next[2],next[3])}</section>
     <div class="stack"><div class="cards" aria-label="Workspace summary">
     ${metric("Registered assets",data.assets.length,"In your asset registry","assets")}
     ${metric("Open actions",actions.length,"To do or in progress","actions")}
-    ${metric("Assessment coverage",`${data.coverage.answered}/${data.coverage.total}`,
-    data.coverage.unknown === undefined ? "Topics answered" : `${data.coverage.unknown} unknown · ${data.coverage.not_applicable} not applicable`,"shield")}</div>
+    ${metric("Assessment coverage",`${coverage.answered}/${coverage.total}`,
+    coverage.unknown === undefined ? "Topics answered" : `${coverage.unknown} unknown · ${coverage.not_applicable} not applicable${coverage.pending ? ` · ${coverage.pending} awaiting answers` : ""}`,"shield")}</div>
     <div class="dash-grid">
     ${panel("Latest findings", findings.length ? findings.map(finding => record(finding.summary,
       labels[data.finding_statuses[finding.record_id]] || "From your latest questionnaire",
@@ -385,7 +387,7 @@ function secure() {
   const pages = {secure:secureAssessment,"secure-findings":secureFindings,"secure-website":secureWebsite,
     "secure-evidence":secureEvidence,"secure-history":secureHistory};
   return `${intro("Secure", "Review business practices, act on findings and record what changes.")}
-    ${secureNavigation(route)}${pages[route]()}`;
+    ${secureNavigation(route)}${Object.hasOwn(pages,route) ? pages[route]() : panel("Page unavailable",empty("Choose a Secure tab to continue."))}`;
 }
 
 function secureAssessment() {
@@ -498,9 +500,12 @@ function secureHistory() {
 
 function actions() {
   const data = state.workspace;
+  const taskById = new Map((state.response?.incidents || []).flatMap(item => item.tasks.map(task => [task.id,task])));
   const rows = orderedActions(data).map(action => {
     const finding = data.findings.find(item => item.record_id === action.finding_id);
-    return `<form class="record action-row" data-action-id="${esc(action.record_id)}"><div><div class="record-title">${esc(action.title)}</div>
+    const task = taskById.get(action.record_id);
+    return `<form class="record action-row" data-action-id="${esc(action.record_id)}"><div><div class="record-title">${esc(task?.title || action.title)}</div>
+      ${task?.instructions ? `<p>${esc(task.instructions)}</p>` : ""}
       <p>${finding ? `${esc(labels[finding.severity])} priority · ${esc(labels[finding.provenance])}` : action.incident_id ?
       `<a href="#recover-case-${esc(action.incident_id)}">Open incident</a>` : "Business action"}${action.status === "done" ? " · Reported complete" : ""}</p>${errorBox()}</div>
       <div class="inline">${select("status",["open","in_progress","done"],action.status,"Status")}
@@ -672,6 +677,9 @@ app.addEventListener("click", event => {
 app.addEventListener("change", event => {
   const field = event.target;
   changeAssistant(field);
+  if (field.form?.id === "incident-report" && ["category","symptoms","exposures"].includes(field.name)) {
+    updateImmediateGuidance(field.form);
+  }
   if (field.name === "platforms" && field.value === "Website") {
     field.form.querySelector("[data-website]").classList.toggle("hidden",!field.checked);
   }

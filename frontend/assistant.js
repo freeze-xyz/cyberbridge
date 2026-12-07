@@ -60,14 +60,14 @@ function assistantReply({question,reply,locale}) {
   const facts = reply.facts.map(fact => `<li>${tag(t[fact.provenance])}
     ${fact.link ? `<a href="#${esc(fact.link)}">${esc(fact.text)}</a>` : esc(fact.text)}</li>`).join("");
   return `<article class="assistant-turn stack" lang="${locale}">
-    <div class="inline">${tag(source,true)}${tag(assistantRoutes[reply.route])}</div>
+    <div class="inline">${tag(source,true)}${reply.route ? tag(assistantRoutes[reply.route]) : ""}</div>
     ${question ? `<p class="assistant-question"><strong>${t.question}</strong> · ${esc(question)}</p>` : ""}
     ${reply.messages.map(message => `<p>${esc(message)}</p>`).join("")}
     ${facts ? `<div><h3>${t.evidence}</h3><ul class="assistant-list">${facts}</ul></div>` : ""}
-    <div><h3>${t.steps} ${tag(t[reply.step_provenance])}</h3>
-    <ol class="assistant-list">${reply.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol></div>
-    <p class="small muted">${esc(reply.uncertainty)}</p>${assistantUsage(reply.usage,t)}
-    <p><a href="#${esc(reply.link)}">${t.open} ${assistantRoutes[reply.route]}</a> · <a href="#actions">Action Center</a></p>
+    ${reply.steps.length ? `<div><h3>${t.steps} ${tag(t[reply.step_provenance])}</h3>
+    <ol class="assistant-list">${reply.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol></div>` : ""}
+    ${reply.uncertainty ? `<p class="small muted">${esc(reply.uncertainty)}</p>` : ""}${assistantUsage(reply.usage,t)}
+    ${reply.link ? `<p><a href="#${esc(reply.link)}">${t.open} ${assistantRoutes[reply.route]}</a> · <a href="#actions">Action Center</a></p>` : ""}
   </article>`;
 }
 
@@ -161,7 +161,7 @@ async function submitAssistant(form,data,button) {
     const result = await request(textRequest ? "/api/assistant" : "/api/assistant/screenshot","POST",body);
     if (state.assistant !== assistant) return;
     if (textRequest) {
-      if (ask) assistant.last = result.route;
+      if (ask && result.route) assistant.last = result.route;
       assistant.turns = [...assistant.turns,{question:ask ? data.question.trim() : "",reply:result,locale,
         caseId:form.dataset.case}].slice(-8);
     } else if (saved) {

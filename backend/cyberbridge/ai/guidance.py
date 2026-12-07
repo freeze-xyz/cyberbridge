@@ -87,14 +87,19 @@ def translate(values: tuple[str, str], locale: str) -> str:
     return values[1] if locale == "ms" else values[0]
 
 
-def route_question(question: str, focus: str, previous: str) -> str:
+def route_question(question: str, focus: str, previous: str) -> str | None:
     if focus in ROUTES:
         return focus
     candidate = question.casefold()
     for route in ROUTES[::-1]:
         if re.search(_ROUTE_WORDS[route], candidate):
             return route
-    return previous if previous in ROUTES else "secure"
+    if previous in ROUTES and re.search(
+        r"\b(?:follow up|next step|do next|what now|what should i do|explain that|does this mean|"
+        r"langkah seterusnya|selepas ini|terangkan itu|maksudnya)\b", candidate,
+    ):
+        return previous
+    return None
 
 
 def suggestions(route: str, codes: tuple[str, ...], locale: str) -> list[str]:

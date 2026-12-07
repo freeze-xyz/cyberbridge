@@ -49,6 +49,11 @@ def _profile_platforms(workspace: Workspace) -> tuple[bool, bool]:
     return "Website" in platforms, "Cloud storage" in platforms
 
 
+def workspace_rules(workspace: Workspace):
+    website, cloud = _profile_platforms(workspace)
+    return adaptive.applicable_rules(workspace.assets, website=website, cloud=cloud)
+
+
 def recommended_order(issues: dict, evidence_ids: set[str]) -> list[str]:
     """Apply prerequisites first, then urgency, evidence readiness and shorter work."""
     active = {key: item for key, item in issues.items() if item["status"] != "user_reported_resolved"}
@@ -76,8 +81,7 @@ class SecureWorkspace:
         return workspace
 
     def view(self, workspace: Workspace) -> dict:
-        website, cloud = _profile_platforms(workspace)
-        rules = adaptive.applicable_rules(workspace.assets, website=website, cloud=cloud)
+        rules = workspace_rules(workspace)
         latest = next((item for item in reversed(workspace.assessments) if item.questionnaire_version == adaptive.VERSION), None)
         asset_labels = {item.record_id: item.label for item in workspace.assets}
         groups = []
@@ -123,7 +127,7 @@ class SecureWorkspace:
             if incident_id is not None and incident_id not in workspace.recoveries:
                 raise MissingRecord("Incident is unavailable")
             website, cloud = _profile_platforms(workspace)
-            rules = adaptive.applicable_rules(workspace.assets, website=website, cloud=cloud)
+            rules = workspace_rules(workspace)
             supplied = inputs.fields(data["answers"], {item.key for item in rules})
             answers = {item.key: inputs.choice(supplied[item.key], adaptive.ANSWERS, "assessment answer") for item in rules}
             chosen = (adaptive.affected_asset(rule, workspace.assets) for rule in rules)

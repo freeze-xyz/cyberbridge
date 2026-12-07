@@ -12,12 +12,14 @@ jobs:
       PYTHONPATH: backend
       SAM_CLI_TELEMETRY: '0'
       AWS_EC2_METADATA_DISABLED: 'true'
+      CB_LIVE_AI: 'false'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
       - run: python -m pip install -r requirements-local.txt
+      - run: python -B scripts/check-dependency-advisories.py
       - run: python -B -X dev -W error -m unittest discover -s tests -v
       - run: node --check frontend/auth.js
       - run: node --check frontend/app.js

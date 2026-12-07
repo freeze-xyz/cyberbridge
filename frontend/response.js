@@ -4,6 +4,12 @@ const reviewTabs = [["verify","Email or message"],["verify-invoice","Invoice com
 const caseStatus = {open:"Open", contained:"Containment reported", closed:"Closure reported"};
 const priorityLabels = {urgent:"Urgent", high:"High", prompt:"Prompt review"};
 const comparisonLabels = {missing:"Missing", matches:"Matches", changed:"Changed"};
+const evidenceStates = {open:"Current unresolved report", reported_resolved:"Later reported resolved",
+  historical:"Historical record", needs_reassessment:"Needs reassessment", observed_review:"Observed in submitted fields",
+  active_incident:"Related active report"};
+const messageAssessment = {review:"Review these signals through a trusted channel.",
+  insufficient:"There is too little information to assess this message.",
+  no_supported_indicators:"The offline review found no supported warning signs. Verify important requests independently."};
 const myr = new Intl.NumberFormat("en-MY",{style:"currency",currency:"MYR"});
 
 function workflowRoute(route, prefix, idType) {
@@ -76,10 +82,13 @@ function investigationDetail(item) {
     ${report.amount_at_review_sen === null ? "" : `<p class="notice">Submitted amount for review ${myr.format(report.amount_at_review_sen / 100)}. This is not a confirmed loss.</p>`}` :
     `<dl class="details-list">${Object.entries(report.comparison).map(([key,value]) => `<dt>${esc(key)}</dt><dd>${esc(value ?? "Not supplied")}</dd>`).join("")}</dl>`;
   return `<div class="stack"><article class="card stack"><div class="spread"><div><h2>${esc(item.label)}</h2><p class="muted small">${formatDate(item.recorded_at)} · ${esc(item.provenance)}</p></div>${tag("Saved review")}</div>
-    <p><strong>Affected assets</strong> ${esc(assets.join(", ") || "Business-wide")}</p>${comparison}</article>
+    <p><strong>Affected assets</strong> ${esc(assets.join(", ") || "Business-wide")}</p>${comparison}
+    ${report.assessment ? `<p class="notice">${esc(messageAssessment[report.assessment])}</p>` : ""}</article>
     ${panel("Detected warning signs",report.indicators.length ? report.indicators.map(signal => record(signal.title,signal.evidence)).join("") :
     empty("The review did not return a supported warning sign. Independently confirm important requests."))}
     ${panel("Next protective steps",`<ol>${report.actions.map(action => `<li>${esc(action)}</li>`).join("")}</ol>`)}
+    ${item.workspace_follow_up ? panel("For your business",`<p>${esc(item.workspace_follow_up.reason)}</p>
+      <p class="small"><a href="#secure-findings">Self-reported Secure finding</a> · ${formatDate(item.workspace_follow_up.recorded_at)}</p>`) : ""}
     ${panel("Evidence and uncertainty",`<ul>${report.limitations.map(limit => `<li>${esc(limit)}</li>`).join("")}</ul>`)}
     <section class="card stack"><h2>Investigation follow-up</h2><p>Open a Recover case only if your business reports exposure or loss of access.</p>
     <div class="inline">${item.incident_id ? link(`recover-case-${esc(item.incident_id)}`,"Open linked incident") :
@@ -114,10 +123,25 @@ function incidentHistory(limit) {
     empty("No reported incidents yet.");
 }
 
+function immediateGuidance(category, exposures = [], symptoms = []) {
+  const advice = (state.response.options.immediate || []).filter(rule => rule.categories.includes(category) ||
+    rule.exposures.some(value => exposures.includes(value)) || rule.symptoms.some(value => symptoms.includes(value)));
+  return advice.length ? `<strong>What to do now</strong><ul>${advice.map(item => `<li>${esc(item.text)}</li>`).join("")}</ul>` : "";
+}
+
+function updateImmediateGuidance(form) {
+  const input = new FormData(form);
+  const target = form.querySelector("[data-recover-immediate]");
+  const html = immediateGuidance(input.get("category"),input.getAll("exposures"),input.getAll("symptoms"));
+  target.hidden = !html;
+  target.innerHTML = html;
+}
+
 function incidentForm(origin) {
   const options = state.response.options;
   const chosen = origin ? origin.kind === "invoice" ? "payment" : "account" : "guided";
   const related = state.workspace.findings.slice(-16).reverse();
+  const guidance = immediateGuidance(chosen);
   return `<form id="incident-report" class="card stack"${origin ? ` data-investigation-id="${esc(origin.id)}"` : ""}>
     <h2>${origin ? "Report exposure from Verify" : "Report a business incident"}</h2>
     ${origin ? `<p class="notice">From ${esc(origin.label)}. An investigation alone does not establish an incident. Select the exposure your business is reporting.</p>` : ""}
@@ -127,6 +151,7 @@ function incidentForm(origin) {
     <small>Use a short fictional description. The saved case uses the structured answers below.</small></label></div>
     <fieldset class="field"><legend>Reported exposure</legend>${workflowChoices("exposures",options.exposures)}</fieldset>
     <fieldset class="field"><legend>Activity or symptoms</legend>${workflowChoices("symptoms",options.symptoms)}</fieldset>
+    <aside class="notice" data-recover-immediate aria-live="polite"${guidance ? "" : " hidden"}>${guidance}</aside>
     <fieldset class="field"><legend>Recovery resources available</legend>${workflowChoices("resources",options.resources)}</fieldset>
     ${assetChoices(origin?.asset_ids)}<fieldset class="field"><legend>Related Secure and Verify findings</legend>
     ${related.length ? workflowChoices("finding_ids",Object.fromEntries(related.map(item => [item.record_id,item.summary]))) : empty("No findings recorded yet.")}</fieldset>
@@ -138,8 +163,12 @@ function incidentDetail(item) {
   const names = state.response.options;
   const tasksDone = item.tasks.filter(task => task.status === "done").length;
   const statusChoice = workflowOptions("status",caseStatus,"Reported incident status",item.status,"");
+  const plan = item.plan;
+  const contextual = (plan.context || []).map(source => `<p><a href="#${esc(source.ref)}">${esc(source.reason)}</a>
+    · ${esc(evidenceStates[source.state])} · ${esc(labels[source.provenance])} · ${formatDate(source.recorded_at)}</p>`).join("");
   return `<div class="stack"><section class="dash-hero"><div><span class="eyebrow">${esc(priorityLabels[item.plan.urgency])} response</span>
     <h2>${esc(item.title)}</h2><p>${esc(item.plan.reason)}</p></div>${link(`secure-reassess-${esc(item.id)}`,"Reassess in Secure")}</section>
+    ${panel("Immediate guidance",`<p>${esc(plan.uncertainty || "")}</p><ul>${(plan.immediate || []).map(text => `<li>${esc(text)}</li>`).join("")}</ul>`)}
     <div class="dash-grid">${panel("Incident report",`<dl class="details-list">
     <dt>Source</dt><dd>Self-reported${item.investigation_id ? " · Escalated from Verify" : ""}</dd>
     <dt>Reported status</dt><dd>${esc(caseStatus[item.status])}</dd><dt>Approximate time</dt><dd>${esc(item.occurred?.replace("T"," ") || "Unknown")}${item.occurred ? " MYT" : ""}</dd>
@@ -149,15 +178,20 @@ function incidentDetail(item) {
     <dt>Resources</dt><dd>${esc(item.resources.map(key => names.resources[key]).join(", ") || "Unknown")}</dd></dl>
     <form class="inline workflow-status" data-incident-status="${esc(item.id)}">${statusChoice}
     <button class="button secondary" type="submit">Save reported status</button>${errorBox()}</form>`)}
-    ${panel("Related business context",`${item.related_findings.length ? item.related_findings.map(finding => record(finding.summary,
-      labels[finding.provenance] || finding.provenance)).join("") : empty("No matching findings were linked.")}
-    ${item.investigation_id ? `<p><a href="#verify-case-${esc(item.investigation_id)}">View source investigation</a></p>` : ""}
+    ${panel("Related business context",`${contextual}${item.related_findings.length ? item.related_findings.map(finding => record(finding.summary,
+      [labels[finding.provenance] || finding.provenance,evidenceStates[finding.state],
+        finding.updated_at || finding.recorded_at ? formatDate(finding.updated_at || finding.recorded_at) : ""].filter(Boolean).join(" · "))).join("") :
+      empty("No matching findings were linked.")}
+    ${item.investigation_id ? item.investigation_available
+      ? `<p><a href="#verify-case-${esc(item.investigation_id)}">View source investigation</a></p>` :
+      '<p class="small muted">The source investigation was removed or expired. The incident history is retained.</p>' : ""}
     <p><a href="#assistant-case-${esc(item.id)}">Explain in Assistant</a></p>
     <p class="small muted">${item.assessment_ids.length ? `${item.assessment_ids.length} linked Secure reassessment${item.assessment_ids.length === 1 ? "" : "s"}` : "No linked Secure reassessments yet."}</p>
     ${item.history.length > 1 ? `<ul class="workflow-timeline">${[...item.history].reverse().map(change => `<li>${esc(caseStatus[change.status])} · ${formatDate(change.recorded_at)}</li>`).join("")}</ul>` : ""}`)}</div>
     ${panel("Recovery checklist",`<p class="muted">${tasksDone} of ${item.tasks.length} steps reported complete.</p>
     ${item.tasks.map((task,index) => `<form class="record action-row" data-action-id="${esc(task.id)}"><div><div class="record-title">${esc(item.plan.steps[index]?.phase || "Response step")}</div>
-    <p>${esc(task.title)}</p>${task.status === "done" ? '<p>Reported complete by the business</p>' : ""}${errorBox()}</div>
+    <p><strong>${esc(task.title)}</strong></p>${task.instructions ? `<p>${esc(task.instructions)}</p>` : ""}
+    ${task.status === "done" ? '<p>Reported complete by the business</p>' : ""}${errorBox()}</div>
     <div class="inline">${select("status",["open","in_progress","done"],task.status,"Status")}<button type="submit" class="button secondary compact">Save status</button></div></form>`).join("")}`,
     "actions","Open Action Center")}
     <div class="two-col">${panel("Reporting and escalation",`<p>${esc(item.plan.help)}</p>${workflowLinks(item.plan.reporting)}`)}

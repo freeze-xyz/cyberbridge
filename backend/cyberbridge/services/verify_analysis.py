@@ -114,7 +114,60 @@ def url_report(data: object) -> dict:
                         "Confirm unexpected requests through contact details you already trust."]}
 
 
-def message_report(data: object) -> dict:
+LEGACY_WORDING = (
+    ("urgency", r"\b(?:urgent|immediate(?:ly)?|act now|today only|suspend(?:ed|sion)?)\b", "Urgent or threatening language"),
+    ("impersonation", r"\b(?:on behalf of|executive office|finance director|support team|keep this confidential)\b", "Claim of authority or confidentiality"),
+    ("secrets", r"\b(?:passwords?|recovery codes?|one.time codes?|login codes?|security codes?|api keys?)\b", "Authentication-sensitive terms mentioned"),
+    ("payment", r"\b(?:bank account|payment details|wire transfer|payment instructions|new account|updated beneficiary)\b", "Payment or account instructions mentioned"),
+)
+
+CLAUSES = re.compile(r"[.!?;\r\n]+|\b(?:but|however|tetapi|namun)\b", re.IGNORECASE)
+NEGATED = re.compile(r"\b(?:never|do not|don['’]t|won['’]t|will not|no need to|jangan|usah|tidak (?:akan|perlu)|dilarang)\b")
+ROUTINE = re.compile(r"\b(?:we sent you|(?:was|were|has been) sent|already confirmed|unchanged|routine reminder|"
+                     r"tidak berubah|telah disahkan|peringatan biasa|kami telah menghantar)\b")
+SECRET_TERMS = re.compile(r"\b(?:passwords?|recovery codes?|one[- ]time (?:codes?|passwords?)|login codes?|security codes?|"
+                          r"api keys?|otp|kata laluan|kod (?:pengesahan|sekali guna|pemulihan|keselamatan))\b")
+REQUEST = re.compile(r"\b(?:send|share|provide|reply with|enter|disclose|submit|asking for|request(?:s|ed)?|"
+                     r"hantar(?:kan)?|kongsi(?:kan)?|beri(?:kan)?|masukkan|dedahkan|balas dengan|permintaan|meminta)\b")
+PAYMENT_TERMS = re.compile(r"\b(?:bank accounts?|payment (?:details|instructions)|wire transfer|beneficiar(?:y|ies)|"
+                           r"akaun bank|nombor akaun|butiran bayaran|arahan bayaran|penerima bayaran)\b")
+PAYMENT_CHANGE = re.compile(r"\b(?:updat(?:e|ed)|chang(?:e|ed)|replac(?:e|ed)|new|baharu|baru|ditukar|tukar|"
+                            r"kemas kini|dikemas kini|ubah|berubah|gantikan)\b")
+PAYMENT_ACCOUNT = re.compile(r"\b(?:new account|akaun (?:baharu|baru))\b")
+URGENCY = re.compile(r"\b(?:urgent|immediate(?:ly)?|act now|today only|suspend(?:ed|sion)?|"
+                     r"segera|serta[- ]merta|hari ini sahaja|disekat|digantung)\b")
+PRESSURE = re.compile(r"\b(?:act now|today only|will be suspended|hari ini sahaja|akaun akan (?:disekat|digantung))\b")
+AUTHORITY = re.compile(r"\b(?:on behalf of|finance director|executive office|support team|keep this confidential|"
+                       r"bagi pihak|pengarah kewangan|pejabat pengurusan|pasukan sokongan|rahsiakan)\b")
+
+
+def _wording_indicators(subject: str, message: str, structural: bool) -> list[dict]:
+    positive = {}
+    for name, value in (("subject", subject), ("message", message)):
+        for clause in CLAUSES.split(value.casefold()):
+            if NEGATED.search(clause) or ROUTINE.search(clause):
+                continue
+            secrets = SECRET_TERMS.findall(clause)
+            if secrets and REQUEST.search(clause):
+                positive.setdefault("secrets", (name, "A request and wording about sign-in details occur together"))
+            elif len(set(secrets)) >= 2 or secrets and structural:
+                positive.setdefault("secrets", (name, "Multiple authentication terms or a separate structural signal support review"))
+            if PAYMENT_TERMS.search(clause) and PAYMENT_CHANGE.search(clause) or PAYMENT_ACCOUNT.search(clause):
+                positive.setdefault("payment", (name, "Change wording appears with payment or beneficiary details"))
+            if URGENCY.search(clause):
+                positive.setdefault("urgency", (name, "Pressure wording can increase the need for a separate check"))
+            if PRESSURE.search(clause):
+                positive.setdefault("pressure", (name, "The wording describes a deadline or threatened access restriction"))
+            if AUTHORITY.search(clause):
+                positive.setdefault("impersonation", (name, "A claim of authority occurs with another review signal"))
+    strong = structural or any(code in positive for code in ("secrets", "payment", "pressure"))
+    titles = {"secrets": "Review the sign-in wording", "payment": "Review possible payment changes",
+              "urgency": "Urgent or threatening language", "impersonation": "Claim of authority or confidentiality"}
+    return [_indicator(code, title, f"{positive[code][1]} in the {positive[code][0]}. Submitted text was not retained.")
+            for code, title in titles.items() if code in positive and (code in ("secrets", "payment") or strong)]
+
+
+def message_report(data: object, *, legacy_receipt: bool = False) -> dict:
     data = _fields(data, {"sender", "identity", "subject", "message"}, {"trusted_domain", "reference"})
     sender = plain(data["sender"], "sender address", 254)
     identity = plain(data["identity"], "claimed sender", 120)
@@ -148,23 +201,22 @@ def message_report(data: object) -> dict:
         indicators.extend(item for item in inspect_url(domain, expected)["indicators"]
                           if item["code"] in ("international_name", "long_host", "misleading_label"))
 
-    checks = (
-        ("urgency", r"\b(?:urgent|immediate(?:ly)?|act now|today only|suspend(?:ed|sion)?)\b", "Urgent or threatening language"),
-        ("impersonation", r"\b(?:on behalf of|executive office|finance director|support team|keep this confidential)\b", "Claim of authority or confidentiality"),
-        ("secrets", r"\b(?:passwords?|recovery codes?|one.time codes?|login codes?|security codes?|api keys?)\b", "Authentication-sensitive terms mentioned"),
-        ("payment", r"\b(?:bank account|payment details|wire transfer|payment instructions|new account|updated beneficiary)\b", "Payment or account instructions mentioned"),
-    )
-    for code, pattern, title in checks:
-        location = [name for name, value in (("subject", subject), ("message", message)) if re.search(pattern, value, re.IGNORECASE)]
-        if location:
-            indicators.append(_indicator(code, title, f"Relevant wording appears in the {' and '.join(location)}. Text was not retained."))
     links = URLS.findall(message)[:8]
     link_checks = [inspect_url(url.rstrip(".,;)"), expected) for url in links]
     summaries = {item["code"]: item for result in link_checks for item in result["indicators"]}
+    if legacy_receipt:
+        for code, pattern, title in LEGACY_WORDING:
+            location = [name for name, value in (("subject", subject), ("message", message)) if re.search(pattern, value, re.IGNORECASE)]
+            if location:
+                indicators.append(_indicator(code, title, f"Relevant wording appears in the {' and '.join(location)}. Text was not retained."))
+    else:
+        structural = bool({"sender_mismatch", "identity_mismatch", "misleading_label", "unexpected_host", "embedded_credentials"}
+                          .intersection([*(item["code"] for item in indicators), *summaries]))
+        indicators.extend(_wording_indicators(subject, message, structural))
     indicators.extend(summaries.values())
     if not subject and not message:
         indicators.append(_indicator("message_missing", "Message content is missing", "There is insufficient text to check for language indicators."))
-    return {"comparison": {"Sender domain": host, "Known domain": expected or None,
+    result = {"comparison": {"Sender domain": host, "Known domain": expected or None,
                            "Claimed identity": "Provided" if identity else "Missing",
                            "Reference note": "Provided, not independently checked" if reference else "Not supplied",
                            "Links reviewed": len(links)}, "indicators": indicators,
@@ -173,6 +225,11 @@ def message_report(data: object) -> dict:
             "actions": ["Pause before replying, entering sign-in details or making a payment.",
                         "Verify the request with the claimed organization using a known independent contact.",
                         "If an account, funds or data may already have been exposed, report what occurred in Recover."]}
+    if not legacy_receipt:
+        codes = {indicator["code"] for indicator in indicators}
+        result["assessment"] = ("review" if codes - {"sender_unknown", "message_missing"} else
+                                "insufficient" if codes or not expected else "no_supported_indicators")
+    return result
 
 
 def _invoice(value: object) -> dict:

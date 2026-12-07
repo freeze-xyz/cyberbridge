@@ -1,2 +1,2 @@
 # Server-side image decoding and metadata-free PNG re-encoding for local evidence.
-Pillow==12.2.0
+Pillow==13.0.0

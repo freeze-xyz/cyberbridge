@@ -75,8 +75,11 @@ def workspace_json(workspace: Workspace) -> str:
             return value.isoformat()
         raise TypeError("Unsupported workspace value")
 
-    payload = json.dumps({"schema": 1, **asdict(workspace)}, ensure_ascii=False, separators=(",", ":"),
-                         default=encode_datetime)
+    records = asdict(workspace)
+    for action in records["actions"]:
+        if action["instructions"] is None:
+            del action["instructions"]
+    payload = json.dumps({"schema": 1, **records}, ensure_ascii=False, separators=(",", ":"), default=encode_datetime)
     if len(payload.encode("utf-8")) > MAX_WORKSPACE_BYTES:
         raise ValueError("This workspace has reached its storage limit")
     return payload

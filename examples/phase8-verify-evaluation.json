@@ -1,0 +1,27 @@
+{
+  "description": "Fictional English, Bahasa Malaysia and mixed-language review notes. Any indicator is the comparable Phase 7 proxy. Patterns and outcomes do not establish authenticity.",
+  "cases": [
+    {"id":"audit-01","label":"legitimate","subject":"Routine delivery update","body":"The order is ready for collection."},
+    {"id":"audit-02","label":"legitimate","subject":"Security notice","body":"We will never ask for your password or one-time codes."},
+    {"id":"audit-03","label":"legitimate","subject":"Urgent delivery change","body":"Please confirm the revised collection time."},
+    {"id":"audit-04","label":"legitimate","subject":"Monthly statement","body":"The amount in your existing portal is unchanged."},
+    {"id":"audit-05","label":"legitimate","subject":"Invoice receipt","body":"The remittance lists the payment details you already confirmed."},
+    {"id":"audit-06","label":"legitimate","subject":"Peringatan biasa","body":"Barangan sedia untuk diambil pada waktu biasa."},
+    {"id":"audit-07","label":"suspicious","subject":"Fictional review","body":"This exercise describes a mismatched supplier domain.","sender_domain":"relay.example"},
+    {"id":"audit-08","label":"suspicious","subject":"Account review exercise","body":"This sample refers to a password and recovery codes."},
+    {"id":"audit-09","label":"suspicious","subject":"Payment exercise","body":"The training scenario indicates updated beneficiary details."},
+    {"id":"audit-10","label":"suspicious","subject":"Semakan akaun latihan","body":"Senario ini merujuk kepada permintaan kata laluan dan kod pengesahan."},
+    {"id":"audit-11","label":"suspicious","subject":"Changed settlement exercise","body":"The scenario describes changed beneficiary routing in an attachment not provided."},
+    {"id":"audit-12","label":"legitimate","subject":"Support team scheduling","body":"The support team will reschedule the workshop."},
+    {"id":"extension-01","label":"legitimate","subject":"Password change confirmation","body":"Your password was changed through your account settings. If this was not you, contact the help desk through your normal channel."},
+    {"id":"extension-02","label":"legitimate","subject":"Peringatan keselamatan","body":"Jangan kongsi kata laluan atau kod OTP."},
+    {"id":"extension-03","label":"legitimate","subject":"Fictional mixed-language reminder","body":"Security reminder. Kami tidak akan meminta anda share kata laluan."},
+    {"id":"extension-04","label":"legitimate","subject":"Pengesahan invois","body":"Bayaran invois ini menggunakan butiran bayaran yang telah disahkan dahulu."},
+    {"id":"extension-05","label":"suspicious","subject":"Fictional bilingual account review","body":"Sampel latihan menerangkan permintaan untuk share an OTP."},
+    {"id":"extension-06","label":"suspicious","subject":"Fictional bilingual payment review","body":"Nota latihan menyebut updated akaun bank dan arahan bayaran baharu."},
+    {"id":"extension-07","label":"suspicious","subject":"Latihan semakan tekanan","body":"Contoh ini mempunyai frasa hari ini sahaja serta dakwaan bagi pihak pengarah kewangan."},
+    {"id":"extension-08","label":"suspicious","subject":"Latihan semakan dakwaan kuasa","body":"Dalam contoh latihan, arahan bagi pihak pengarah kewangan bercampur dengan permintaan kod pengesahan."},
+    {"id":"extension-09","label":"suspicious","subject":"Fictional mixed-signal review","body":"The training example warns never to disclose a password, but the next clause describes a request for a one-time code."},
+    {"id":"extension-10","label":"suspicious","subject":"Fictional subtle account note","body":"In the scenario a colleague claims they can straighten the issue out through their alternate arrangement."}
+  ]
+}

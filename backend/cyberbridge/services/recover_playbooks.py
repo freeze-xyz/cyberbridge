@@ -15,6 +15,35 @@ SYMPTOMS = {"login": "Unexpected sign-in", "locked_out": "Unable to sign in", "s
 RESOURCES = {"admin": "Trusted administrator", "support": "IT or hosting support", "backup": "Known backup",
              "records": "Original messages or records"}
 
+# The same approved guidance is available to the form before any save.
+IMMEDIATE = (
+    {"id": "funds", "categories": (), "exposures": ("money",), "symptoms": (),
+     "text": "If funds have moved, contact your bank immediately using an official number and call NSRC at 997."},
+    {"id": "encryption", "categories": ("ransomware",), "exposures": (), "symptoms": ("encryption",),
+     "text": "Ask IT support to isolate affected devices from the network where safe. Avoid restarting, wiping or reconnecting them."},
+    {"id": "data", "categories": ("data",), "exposures": ("data",), "symptoms": ("data_shared",),
+     "text": "Ask the authorized owner to restrict affected sharing, preserve records and contact the responsible privacy lead promptly."},
+    {"id": "payment_change", "categories": ("payment",), "exposures": (), "symptoms": ("payment",),
+     "text": "Pause unverified payments. Check changed instructions with the supplier using a contact you already trust."},
+    {"id": "account", "categories": ("account",), "exposures": ("credentials", "account"), "symptoms": ("login", "locked_out"),
+     "text": "Use a clean device to contact your trusted administrator or provider. Ask them to secure the account and review active sessions."},
+)
+
+SIGNALS = (
+    ("ransomware", (), ("encryption",)), ("payment", ("money",), ("payment",)),
+    ("data", ("data",), ("data_shared",)), ("website", (), ("site_change",)),
+    ("account", ("credentials", "account"), ("login", "locked_out")), ("files", ("files",), ("files_missing",)),
+)
+
+STEP_TITLES = {
+    "account": ("Secure the affected account", "Preserve account evidence", "Review restored access"),
+    "website": ("Contain the affected website", "Preserve website evidence", "Check a clean recovery point"),
+    "data": ("Restrict affected access", "Preserve the access timeline", "Review potential exposure"),
+    "payment": ("Pause payment and contact your bank if funds moved", "Preserve payment records", "Confirm details with your supplier"),
+    "files": ("Protect affected files", "Record the file issue", "Check recovery options"),
+    "ransomware": ("Isolate affected devices", "Preserve incident evidence", "Validate recovery with support"),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Playbook:
@@ -65,30 +94,56 @@ def urgency(kind: str, exposures: list[str], symptoms: list[str]) -> tuple[str, 
         return "urgent", "Funds were reported as sent or moved. Contact the bank immediately."
     if kind == "ransomware" or "encryption" in symptoms:
         return "urgent", "The report describes suspected ransomware or unexpected encryption. Seek specialist help promptly."
-    if "data" in exposures or "data_shared" in symptoms:
+    if kind == "data" or "data" in exposures or "data_shared" in symptoms:
         return "urgent", "Information may have been disclosed. Escalate promptly to the responsible privacy lead."
     if {"credentials", "account"}.intersection(exposures) or "locked_out" in symptoms or kind in ("account", "website"):
         return "high", "The report suggests a possible access issue. Contact a trusted administrator promptly."
     return "prompt", "Review the situation promptly and preserve what is known. Exposure may still be unknown."
 
 
-def plan(kind: str, exposures: list[str], symptoms: list[str], resources: list[str]) -> dict:
+def signal_categories(exposures: list[str], symptoms: list[str]) -> tuple[str, ...]:
+    return tuple(key for key, exp, sym in SIGNALS if set(exp).intersection(exposures) or set(sym).intersection(symptoms))
+
+
+def categories(requested: str, exposures: list[str], symptoms: list[str]) -> tuple[str, ...]:
+    detected = signal_categories(exposures, symptoms)
+    urgent = tuple(key for key in detected if key in ("ransomware", "data") or key == "payment" and "money" in exposures)
+    if requested == "guided" and not detected:
+        raise ValueError("Choose an incident type or select a symptom to get a response plan")
+    primary = urgent[0] if urgent else detected[0] if requested == "guided" else requested
+    return tuple(dict.fromkeys((primary, *detected, *(() if requested == "guided" else (requested,)))))
+
+
+def plan(kind: str, exposures: list[str], symptoms: list[str], resources: list[str], *, selected: str | None = None) -> dict:
     book = PLAYBOOKS[kind]
     level, reason = urgency(kind, exposures, symptoms)
     contains = book.contain
-    if "money" in exposures and kind != "payment":
-        contains = "Call your bank via an official number and NSRC at 997 immediately. Then follow the containment steps with your administrator."
+    related = categories(selected or kind, exposures, symptoms)
+    matched = [rule for rule in IMMEDIATE if set(rule["categories"]).intersection(related)
+               or set(rule["exposures"]).intersection(exposures) or set(rule["symptoms"]).intersection(symptoms)]
+    first = [rule["text"] for rule in matched if rule["id"] in ("funds", "encryption", "data")
+             and (rule["id"], kind) not in (("funds", "payment"), ("data", "data"))]
+    if kind == "ransomware":
+        contains = " ".join(first)
+    elif first:
+        contains = " ".join((*first, contains))
+    if kind not in ("account", "ransomware") and "account" in related and {"credentials", "account"}.intersection(exposures):
+        contains += " Ask a trusted administrator using a clean device to secure the affected account and revoke exposed sessions."
     recovery = book.recover
     if kind in ("files", "ransomware", "website") and "backup" not in resources:
         recovery += " If a backup is unavailable or its safety is unknown, ask support to identify recovery options before making changes."
     escalation = [{"label": "Cyber999 incident reporting", "url": CYBER999}]
-    if kind == "payment" or "money" in exposures:
+    if "payment" in related:
         escalation.append({"label": "Malaysia National Scam Response Centre (997)", "url": NSRC})
-    if kind == "data" or "data" in exposures or "data_shared" in symptoms:
+    if "data" in related:
         escalation.append({"label": "Malaysia Personal Data Protection Commissioner reporting", "url": JPDP})
+    phases = ("Contain", "Preserve evidence", "Recover")
     return {"urgency": level, "reason": reason,
-            "steps": [{"phase": "Contain", "text": contains}, {"phase": "Preserve evidence", "text": book.preserve},
-                      {"phase": "Recover", "text": recovery}],
+            "immediate": [rule["text"] for rule in matched],
+            "uncertainty": ("Several incident types may apply. Act on the urgent signals and ask a trusted responder to confirm scope."
+                            if len(related) > 1 else "This plan is based on what your business reported. Confirm the scope with a trusted responder."),
+            "steps": [{"phase": phase, "title": title, "text": detail}
+                      for phase, title, detail in zip(phases, STEP_TITLES[kind], (contains, book.preserve, recovery), strict=True)],
             "improve": book.improve, "secure_topics": list(book.secure_topics), "reporting": escalation,
             "help": ("Seek a qualified incident responder or trusted provider for urgent or severe incidents." if level == "urgent"
                      else "Coordinate the response with your authorized administrator or IT provider.")}
