@@ -361,6 +361,9 @@ async function sendTurn(chat) {
   }
   // The conversation API serves every turn. Without consent or available AI it answers with labelled rules,
   // still running the security tools and proposing actions. Consent applies to this turn only.
+  // A message sent before the availability check finished waits for it, so it is never routed to the older flow by mistake.
+  if (!chat.mode) await chatStatus(chat).catch(() => {});
+  if (!isCurrent(chat)) return;
   const connected = chat.mode === "connected";
   const consent = connected && chat.status.ai.available && chat.consent;
   const id = transaction(chat,JSON.stringify([question,artifact,locale,consent]));
