@@ -11,8 +11,8 @@ Recover emergency instructions are always code-owned and are never replaced by m
 """
 from dataclasses import dataclass
 import re
-from ..services import adaptive, recover_playbooks as playbooks, web_assessment
-from . import specialists
+from ..services import adaptive, knowledge, recover_playbooks as playbooks, web_assessment
+from . import intelligence, specialists
 from .providers import AIProvider, AIProviderError, Advice
 
 MODULES = tuple(specialists.INSTRUCTIONS)
@@ -211,9 +211,16 @@ def validate(prepared, response: Advice) -> dict:
     return candidate
 
 
-def explain(pack: ContextPack) -> dict:
-    """Rule-based explanation of a real workspace. Never calls a model."""
-    return _resolve(_deterministic(pack, "workspace_policy" if pack.signals else "no_evidence"), pack) | {"policy": POLICY}
+def explain(pack: ContextPack, workspace=None) -> dict:
+    """Rule-based explanation of a real workspace. Never calls a model.
+    With the workspace, adds cross-service connections, ranked priorities and knowledge articles (additive fields)."""
+    result = _resolve(_deterministic(pack, "workspace_policy" if pack.signals else "no_evidence"), pack) | {"policy": POLICY}
+    codes = [code for codes in pack.facts.values() for code in codes]
+    result["articles"] = [knowledge.present(article) for article in knowledge.for_codes(codes, limit=3)]
+    if workspace is not None:
+        result["connections"] = [item for item in intelligence.connections(workspace) if pack.module in item["modules"]]
+        result["priorities"] = intelligence.priorities(workspace)
+    return result
 
 
 def run(pack: ContextPack, provider: AIProvider | None, policy: CostPolicy, *, remaining_micro_usd: int) -> dict:

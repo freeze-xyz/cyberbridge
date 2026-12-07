@@ -46,7 +46,7 @@ class SpecialistService:
         data = inputs.fields(data, {"module"})
         module = inputs.choice(data["module"], orchestrator.MODULES, "specialist")
         workspace = self.platform.store.load(scope).workspace
-        return orchestrator.explain(orchestrator.business_context(workspace, module))
+        return orchestrator.explain(orchestrator.business_context(workspace, module), workspace)
 
     def scenario(self, actor: str, data: object) -> dict:
         scope = self._scope(actor)

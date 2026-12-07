@@ -83,7 +83,8 @@ def onboarding(data: object, business_id: str) -> tuple[BusinessProfile, dict, t
     supplied_assets = data.get("assets", [])
     if type(supplied_assets) is not list or len(supplied_assets) > 10:
         raise ValueError("Add up to 10 extra assets during onboarding")
-    extra_assets = tuple(asset(item, business_id, f"onboard-asset-{index + 1}") for index, item in enumerate(supplied_assets))
+    extra_assets = tuple(asset(item, business_id, f"onboard-asset-{index + 1}")
+                         for index, item in enumerate(item for item in map(_optional_asset, supplied_assets) if item is not None))
     details["added_assets"] = [{"label": item.label, "kind": item.kind.value, "locator": item.locator} for item in extra_assets]
     assets = []
     if host:
@@ -92,6 +93,34 @@ def onboarding(data: object, business_id: str) -> tuple[BusinessProfile, dict, t
         if details[field] not in ("None", "Unsure"):
             assets.append(DigitalAsset(business_id, f"onboard-{field}", details[field], kind))
     return profile, details, (*assets, *extra_assets)
+
+
+class FieldError(ValueError):
+    """A validation error tied to one form field. The HTTP layer adds `field` to the error body."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+def _blank(value: object) -> bool:
+    return value is None or isinstance(value, str) and not value.strip()
+
+
+def _optional_asset(item: object) -> dict | None:
+    """Onboarding extra asset: both fields empty means no asset. Exactly one filled is a field error."""
+    if not isinstance(item, dict):
+        raise FieldError("extra_asset", "Each extra asset needs a name and a type")
+    label, kind = item.get("label"), item.get("kind")
+    if _blank(label) and _blank(kind) and _blank(item.get("locator")):
+        return None
+    if _blank(label):
+        raise FieldError("extra_label", "Add a name for the extra asset, or clear its type to skip it")
+    if _blank(kind):
+        raise FieldError("extra_kind", "Choose a type for the extra asset, or clear its name to skip it")
+    if not isinstance(label, str) or len(label.strip()) > 120 or not label.strip().isprintable():
+        raise FieldError("extra_label", "Use an extra asset name of up to 120 characters")
+    return {key: value for key, value in item.items() if not _blank(value)} | {"label": label.strip()}
 
 
 def asset(data: object, business_id: str, record_id: str) -> DigitalAsset:

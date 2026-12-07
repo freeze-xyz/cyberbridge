@@ -13,7 +13,8 @@ from ..core.models import AssetKind
 from ..services.questionnaire import ANSWERS, QUESTIONNAIRE_VERSION, QUESTIONS
 from ..services.captures import ImageBusy, ImageUnavailable
 from ..services.website_lab import LabBusy, LabUnavailable
-from .inputs import ONBOARDING_OPTIONS
+from ..services import knowledge, receptionist
+from .inputs import ONBOARDING_OPTIONS, FieldError, choice, fields
 from .service import MissingRecord, Platform, present
 from .storage import Conflict, StoreUnavailable
 
@@ -24,6 +25,7 @@ FINDING_PATH = re.compile(r"/api/secure/findings/([a-z0-9][a-z0-9_-]{0,63})", re
 CAPTURE_PATH = re.compile(r"/api/secure/evidence/(image-[0-9a-f]{32})", re.ASCII)
 INVESTIGATION_PATH = re.compile(r"/api/verify/investigations/(verify-[0-9a-f]{32})", re.ASCII)
 ESCALATE_PATH = re.compile(r"/api/verify/investigations/(verify-[0-9a-f]{32})/escalate", re.ASCII)
+ARTICLE_PATH = re.compile(r"/api/knowledge/([a-z0-9][a-z0-9-]{0,63})", re.ASCII)
 INCIDENT_PATH = re.compile(r"/api/recover/incidents/(incident-[0-9a-f]{32})", re.ASCII)
 SECURITY_HEADERS = {
     "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
@@ -99,9 +101,29 @@ def respond_error(error: Exception) -> Response:
         return Response(429, {"error": str(error)})
     if isinstance(error, (LabUnavailable, ImageUnavailable)):
         return Response(503, {"error": str(error)})
+    if isinstance(error, FieldError):
+        return Response(400, {"error": str(error), "field": error.field})
     if isinstance(error, ValueError):
         return Response(400, {"error": str(error)})
     return Response(500, {"error": "The request could not be completed"})
+
+
+def _receptionist(platform: Platform, actor: str, data: dict | None) -> dict:
+    data = fields(data, {"message"}, {"locale"})
+    locale = choice(data.get("locale", "en"), ("en", "ms"), "language")
+    scope = platform.scope(actor)
+    workspace = platform.store.load(scope).workspace if scope else None
+    return receptionist.triage(data["message"], locale, workspace)
+
+
+def _knowledge_search(data: dict | None) -> dict:
+    data = fields(data, {"query"}, {"locale", "module"})
+    locale = choice(data.get("locale", "en"), ("en", "ms"), "language")
+    module = choice(data["module"], knowledge.MODULES, "module") if "module" in data else None
+    query = data["query"]
+    if type(query) is not str or not 1 <= len(query.strip()) <= 200 or not query.isprintable():
+        raise ValueError("Enter a search of up to 200 characters")
+    return {"articles": [knowledge.present(item, locale) for item in knowledge.search(query, locale, module)]}
 
 
 def dispatch(platform: Platform, actor: str | None, method: str, path: str, data: dict | None = None) -> Response:
@@ -114,6 +136,21 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
             return Response(200, platform.specialists.explain(actor, data))
         if (method, path) == ("POST", "/api/ai/scenario"):
             return Response(200, platform.specialists.scenario(actor, data))
+        if (method, path) == ("POST", "/api/receptionist"):
+            return Response(200, _receptionist(platform, actor, data))
+        if (method, path) == ("GET", "/api/knowledge"):
+            return Response(200, {"articles": [knowledge.present(item) for item in knowledge.ARTICLES]})
+        if (method, path) == ("POST", "/api/knowledge/search"):
+            return Response(200, _knowledge_search(data))
+        if method == "GET" and (found := ARTICLE_PATH.fullmatch(path)):
+            article = knowledge.BY_ID.get(found[1])
+            if article is None:
+                return Response(404, {"error": "This article is unavailable"})
+            return Response(200, {"article": knowledge.present(article, full=True)})
+        if (method, path) == ("GET", "/api/reports/summary"):
+            return Response(200, platform.reports.summary(actor))
+        if (method, path) == ("POST", "/api/reports/summary"):
+            return Response(200, platform.reports.summary(actor, data))
         if (method, path) == ("GET", "/api/assistant"):
             return Response(200, platform.assistant.status())
         if (method, path) == ("POST", "/api/assistant"):
