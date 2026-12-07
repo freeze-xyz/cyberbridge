@@ -15,6 +15,9 @@ const drawings = {
   assist:'<path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/>',
   moon:'<path d="M20.7 14a8.8 8.8 0 0 1-10.7-10.7A9 9 0 1 0 20.7 14Z"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2m-17-7 1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/>',
+  report:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',
+  arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  chevron:'<path d="m9 6 6 6-6 6"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
@@ -30,18 +33,21 @@ const labels = {website:"Website", domain:"Domain", cloud_account:"Cloud account
   unknown:"Unknown", verified_resolved:"Verified resolved", reopened:"Reopened",
   user_reported_resolved:"User-reported resolved", reassessment_required:"Reassessment required",
   retained:"Retained", deleted:"Deleted", expired:"Expired"};
+const priorityAdvice = {critical:"Act immediately",high:"Address soon",medium:"Plan a fix",
+  low:"Review when practical",informational:"For awareness"};
+const priorityTag = level => `<span class="tag priority priority-${esc(level)}" title="${esc(priorityAdvice[level] || "")}">${esc(labels[level] || level)}</span>`;
 const severityRank = {critical:0, high:1, medium:2, low:3, informational:4};
 const groups = [
   ["Workspace", [["dashboard","Dashboard","grid"],["assets","Digital Assets","assets"],["actions","Action Center","actions"],
-    ["history","Activity & incidents","activity"]]],
+    ["history","Activity & incidents","activity"],["reports","Reports","report"]]],
   ["Services", [["secure","Secure","shield"],["verify","Verify","verify"],["recover","Recover","recover"],
     ["assistant","AI Assistant","assist"]]],
-  ["", [["settings","Settings","settings"]]],
+  ["Preferences", [["settings","Settings","settings"]]],
 ];
 const services = [
-  ["secure", "Secure", "Understand your current practices", "Review the accounts, software and customer information your team relies on. Get practical follow-up actions.", "Assessment available", "shield"],
-  ["verify", "Verify", "Check before you trust", "Review a message, compare invoice fields or inspect a link before you act.", "Offline reviews available", "verify"],
-  ["recover", "Recover", "Respond and get back on track", "Build a response plan, preserve evidence and follow up on reported incidents.", "Guided playbooks available", "recover"],
+  ["secure", "Secure", "Understand your current practices", "Review the accounts, software and customer information your team relies on. Get practical follow-up actions.", "shield"],
+  ["verify", "Verify", "Check before you trust", "Review a message, compare invoice fields or inspect a link before you act.", "verify"],
+  ["recover", "Recover", "Respond and get back on track", "Build a response plan, preserve evidence and follow up on reported incidents.", "recover"],
 ];
 
 function esc(value) {
@@ -165,24 +171,37 @@ function publicHeader(route) {
 }
 
 function serviceCards() {
-  return `<div class="service-grid">${services.map(([, label, title, description, status, graphic]) => `<article class="service-card">
-    ${tile(graphic)}<div class="inline"><h3>${label}</h3>${tag(status, label === "Secure")}</div><strong>${title}</strong>
-    <p>${description}</p></article>`).join("")}</div>`;
+  return `<div class="service-grid">${services.map(([route,label,title,description,graphic]) => `<article class="service-card service-${route}">
+    ${tile(graphic)}<h3>${label}</h3><strong>${title}</strong><p>${description}</p></article>`).join("")}</div>`;
+}
+
+function landingVisual() {
+  const examples = [
+    ["shield","Account access","Review two-step sign-in","Secure"],
+    ["verify","Changed invoice details","Check before paying","Verify"],
+    ["recover","Lost business files","Follow a recovery checklist","Recover"],
+  ];
+  return `<aside class="hero-visual" aria-label="Example workspace">
+    <div class="preview-top"><span class="preview-mark">${icon("shield")}</span><strong>Security overview</strong><span class="preview-label">Example</span></div>
+    <div class="preview-content"><h2>What needs attention?</h2>
+    ${examples.map(([graphic,title,description,label]) => `<div class="visual-row">${tile(graphic)}
+      <div><strong>${title}</strong><small>${description}</small></div><span class="preview-service">${label}</span></div>`).join("")}</div>
+  </aside>`;
 }
 
 function publicPage(route) {
   const start = state.session?.authenticated ? "dashboard" : "register";
   if (route === "home") return `<section class="hero"><div class="wrap"><div class="hero-copy">
-    <span class="eyebrow">For Malaysian small businesses</span><h1>Cybersecurity you can <em>act on.</em></h1>
-    <p>Understand the risks around your business accounts, files and website. Get practical next steps in a workspace your team can use without a security specialist.</p>
-    <div class="inline">${link(start,"Open your workspace")}${link("how","See how it works","ghost")}</div>
-    </div><aside class="hero-visual" aria-label="Workspace capabilities"><div class="visual-header"><strong>Business security workspace</strong><span class="tag">CyberBridge</span></div>
-    ${[["assets","Your digital assets","Keep track of the systems your business relies on"],
-      ["shield","Security self-assessment","See where your reported practices need attention"],
-      ["actions","Recommended actions","Follow up on practical steps and track progress"]].map(([graphic,title,description]) =>
-      `<div class="visual-row">${tile(graphic)}<div><strong>${title}</strong><small>${description}</small></div></div>`).join("")}
-    </aside></div></section><section class="public-section wrap"><h2>Protect the business you already run</h2>
-    <p class="intro">Use a single business profile and asset list across Secure, Verify and Recover.</p>${serviceCards()}</section>`;
+    <span class="eyebrow"><span class="signal-dot"></span> For Malaysian small businesses</span>
+    <h1>Protect your <em>business online.</em></h1>
+    <p>Secure your business accounts, check suspicious requests and recover from incidents with practical guidance your team can follow.</p>
+    <div class="inline">${link(start,`Open your workspace ${icon("arrow")}`)}${link("how","See how it works","ghost")}</div>
+    </div>${landingVisual()}</div></section>
+    <section class="public-section wrap"><div class="public-section-heading"><h2>Tools for everyday security decisions</h2>
+    <p class="intro">Start with the problem your business is facing. Secure, Verify and Recover share one workspace.</p></div>${serviceCards()}</section>
+    <section class="public-strip"><div class="wrap inline">${tile("lock")}<div><h2>See where results come from</h2>
+    <p>CyberBridge shows whether a result came from your answers, an observation, an inference or an independent review.</p></div></div></section>`;
+
   if (route === "how") return `<section class="wrap public-section public-detail stack"><span class="eyebrow">How it works</span>
     <h1>A clear path from questions to actions</h1><p class="muted">CyberBridge starts with what your business uses and what your team already does.</p>
     <ol><li><strong>Set up your business.</strong> Add the platforms and digital assets your team relies on.</li>
@@ -216,17 +235,19 @@ function authPage(route) {
 function appShell(route, content) {
   const workspace = state.workspace;
   const notice = state.notice;
+  const section = /^(secure|verify|recover|assistant)-/.exec(route)?.[1] || route;
+  const pageLabel = groups.flatMap(([,entries]) => entries).find(([href]) => href === section)?.[1] || "Business setup";
   state.notice = "";
   return `<div class="app-shell"><aside class="sidebar${state.menu ? " open" : ""}" id="workspace-menu">${brand()}
-    <div class="workspace-label">${tile("building")}<strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div>
+    <div class="workspace-label">${tile("building")}<div><small>Business workspace</small><strong>${esc(workspace?.profile.display_name || "Set up your business")}</strong></div></div>
     <nav class="sidebar-nav" aria-label="Workspace">${groups.map(([heading, entries]) =>
     `${heading ? `<span class="nav-caption">${heading}</span>` : ""}${entries.map(([href,label,graphic]) =>
-      `<a href="#${href}"${current(/^(secure|verify|recover|assistant)-/.exec(route)?.[1] || route,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
-    <div class="sidebar-footer"><a href="#home" class="button secondary compact">Website home</a></div></aside>
+      `<a href="#${href}"${current(section,href)}>${icon(graphic)}${label}</a>`).join("")}`).join("")}</nav>
+    <div class="sidebar-footer"><a href="#home">Website home ${icon("arrow")}</a></div></aside>
     <div class="main-shell"><header class="app-header"><div class="inline">
     <button class="icon-button menu-toggle" data-event="menu" aria-controls="workspace-menu" aria-expanded="${state.menu}" aria-label="Workspace navigation">${icon("menu")}</button>
-    ${tag(state.session?.development ? "Local workspace" : "Business workspace", true)}</div>
-    <div class="inline">${themeButton()}${state.session?.development || production ? '<button class="button compact secondary" data-event="sign-out">Sign out</button>' : ""}</div></header>
+    <span class="app-crumb"><span>Workspace</span>${icon("chevron")}<strong>${esc(pageLabel)}</strong></span></div>
+    <div class="inline">${state.session?.development ? '<span class="tag local-label">Local demo</span>' : ""}${themeButton()}${state.session?.development || production ? '<button class="button compact secondary" data-event="sign-out">Sign out</button>' : ""}</div></header>
     <main class="content" id="main-content" tabindex="-1">${notice ? `<p class="success" role="status">${esc(notice)}</p>` : ""}
     ${errorBox()}${content}</main></div></div>`;
 }
@@ -234,6 +255,10 @@ function appShell(route, content) {
 function intro(title, text, eyebrow = "") {
   return `<header class="page-intro">${eyebrow ? `<span class="eyebrow">${eyebrow}</span>` : ""}<h1>${esc(title)}</h1><p>${esc(text)}</p></header>`;
 }
+function serviceIntro(title, text, graphic) {
+  return `<div class="service-intro service-${graphic}">${tile(graphic)}${intro(title,text)}</div>`;
+}
+
 function panel(title, body, linkTo = "", linkText = "") {
   return `<section class="card"><header><h2>${title}</h2>${linkTo ? `<a href="#${linkTo}">${linkText}</a>` : ""}</header>${body}</section>`;
 }
@@ -272,16 +297,19 @@ function dashboard() {
     : actions.length ? ["Review your recommended actions", "Prioritize open tasks and track what your team completes.", "actions", "Open Action Center"]
     : ["Reassess when your practices change", "Use a fresh set of answers to keep the workspace up to date.", "secure", "Reassess practices"];
   return `${intro(data.profile.display_name, `${data.profile.sector} · ${data.onboarding.size || "Business workspace"}`, "Security dashboard")}
-    <section class="dash-hero"><div><span class="eyebrow">Next action</span><h2>${next[0]}</h2><p>${esc(next[1])}</p></div>${link(next[2],next[3])}</section>
+    <section class="dash-hero"><div><span class="eyebrow">${icon(urgent ? "recover" : "actions")} Next action</span><h2>${next[0]}</h2><p>${esc(next[1])}</p>
+    ${link(next[2],`${next[3]} ${icon("arrow")}`)}</div><div class="dash-art" aria-hidden="true">${icon(urgent ? "recover" : "shield")}</div></section>
     <div class="stack"><div class="cards" aria-label="Workspace summary">
     ${metric("Registered assets",data.assets.length,"In your asset registry","assets")}
     ${metric("Open actions",actions.length,"To do or in progress","actions")}
     ${metric("Assessment coverage",`${coverage.answered}/${coverage.total}`,
     coverage.unknown === undefined ? "Topics answered" : `${coverage.unknown} unknown · ${coverage.not_applicable} not applicable${coverage.pending ? ` · ${coverage.pending} awaiting answers` : ""}`,"shield")}</div>
+    <nav class="dashboard-services" aria-label="Service shortcuts">${services.map(([route,label,title,,graphic]) =>
+      `<a class="card service-${route}" href="#${route}">${tile(graphic)}<span><strong>${label}</strong><small>${title}</small></span>${icon("chevron")}</a>`).join("")}</nav>
     <div class="dash-grid">
     ${panel("Latest findings", findings.length ? findings.map(finding => record(finding.summary,
       labels[data.finding_statuses[finding.record_id]] || "From your latest questionnaire",
-      tag(labels[finding.severity] || finding.severity) + tag(labels[finding.provenance] || finding.provenance))).join("") :
+      priorityTag(finding.severity) + tag(labels[finding.provenance] || finding.provenance))).join("") :
       empty(latest ? "No open findings from the topics you reviewed." : "No assessment findings yet."),"secure-findings","View findings")}
     ${panel("Outstanding actions",actions.length ? actions.slice(0,4).map(action => record(action.title,"",tag(labels[action.status]))).join("") :
       empty("You have no outstanding actions."),"actions","View actions")}
@@ -293,7 +321,7 @@ function dashboard() {
     ${panel("Improvements", `<div class="group"><strong>Self-reported</strong>${data.improvements.self_reported.length ?
       data.improvements.self_reported.map(title => record(title,"Reported in your latest assessment")).join("") : empty("No changes reported between assessments yet.")}
       <strong>Independently verified</strong>${empty("No independently verified improvements recorded.")}</div>`)}
-    ${panel("Services",services.map(([route,label,, , status, graphic]) => `<div class="record"><a class="inline" href="#${route}">${icon(graphic)}${label}</a>${tag(status,true)}</div>`).join(""))}
+    ${panel("Security report",empty("Explore a sample report with fictional findings and their evidence sources."),"reports","Open preview")}
     </div></div>`;
 }
 
@@ -345,12 +373,20 @@ function onboarding() {
     ${select("email",options.email,draft.email,"Business email platform")}${select("cloud",options.cloud,draft.cloud,"Cloud storage platform")}`;
   const practices = `${select("accounts",options.accounts,draft.accounts,"Employee accounts")}${select("backups",options.backups,draft.backups,"Backup practices")}
     <fieldset class="field full"><legend>What are you concerned about?</legend>${checkboxes("concerns",options.concerns,draft.concerns)}</fieldset>
-    <label class="field">Extra asset name (optional)<input type="text" maxlength="120" name="extra_label" value="${esc(draft.assets?.[0]?.label)}" placeholder="e.g. Stockroom tablet"></label>
-    ${select("extra_kind",state.setup.asset_kinds,draft.assets?.[0]?.kind,"Extra asset type",false)}
+    <fieldset class="field full extra-asset" aria-describedby="extra-asset-hint">
+      <legend>Extra asset <span class="tag">Optional</span></legend>
+      <p class="small muted" id="extra-asset-hint">Leave both fields blank to skip. To add an asset, enter its name and choose its type.</p>
+      <div class="form-grid"><label class="field">Extra asset name (optional)<input type="text" maxlength="120" name="extra_label" value="${esc(draft.extraLabel)}" placeholder="e.g. Stockroom tablet" aria-describedby="extra-asset-hint"></label>
+      ${select("extra_kind",state.setup.asset_kinds,draft.extraKind,"Extra asset type",false)}</div>
+      <p class="small" role="status" data-extra-feedback></p>
+      <div><button type="button" class="button secondary compact" data-event="clear-extra-asset">Clear extra asset</button></div>
+    </fieldset>
     <p class="notice field full">Your website, email and storage choices can create your first asset records. You can add more devices or services after setup.</p>`;
   return `<div class="form-page">${intro("Set up your business", "Add a few details about what your team uses. Leave passwords, access keys and recovery codes out of the workspace.")}
     <form id="onboarding" class="card stack"><ol class="step-list" aria-label="Onboarding progress">${steps.map((step,index) =>
-      `<li${index === state.step ? ' aria-current="step"' : ""}>${step}</li>`).join("")}</ol><div class="form-grid">${[first,systems,practices][state.step]}</div>
+      `<li${index === state.step ? ' aria-current="step"' : ""}><span aria-hidden="true">${index < state.step ? icon("check") : index + 1}</span>${step}</li>`).join("")}</ol>
+    <header class="form-step"><p class="small muted">Step ${state.step + 1} of ${steps.length}</p><h2>${["About your business","What your team uses","How your team works"][state.step]}</h2></header>
+    <div class="form-grid">${[first,systems,practices][state.step]}</div>
     ${errorBox()}<div class="form-footer">${state.step ? '<button type="button" class="button secondary" data-event="previous">Back</button>' : ""}
     <button type="submit" class="button">${state.step === 2 ? "Create workspace" : "Continue"}</button></div></form></div>`;
 }
@@ -370,8 +406,8 @@ function assets() {
     <p>${esc([labels[asset.kind],asset.locator,asset.importance === "essential" ? "Essential" : null].filter(Boolean).join(" · "))}</p></div><div class="inline record-actions">
     <button class="button secondary compact" data-event="edit-asset" data-value="${esc(asset.record_id)}" aria-label="Edit ${esc(asset.label)}">Edit</button>
     <button class="button danger compact" data-event="remove-asset" data-value="${esc(asset.record_id)}" aria-label="Remove ${esc(asset.label)}">Remove</button></div></div>`).join("");
-  return `${intro("Digital Assets", "Keep a record of the devices, websites and online services your business relies on.")}
-    <div class="stack">${selected ? editor : `<div><button class="button" data-event="new-asset">${icon("plus")}Add asset</button></div>`}
+  return `${serviceIntro("Digital Assets", "Keep a record of the devices, websites and online services your business relies on.","assets")}
+    <div class="stack">${selected ? editor : `<div class="toolbar spread"><p><strong>${all.length}</strong> registered ${all.length === 1 ? "asset" : "assets"}</p><button class="button" data-event="new-asset">${icon("plus")}Add asset</button></div>`}
     ${panel("Asset registry",rows || empty("No assets registered yet. Add a website, device or online service to get started."))}</div>`;
 }
 
@@ -387,7 +423,7 @@ function secure() {
   const route = path().startsWith("secure-reassess-") ? "secure" : path();
   const pages = {secure:secureAssessment,"secure-findings":secureFindings,"secure-website":secureWebsite,
     "secure-evidence":secureEvidence,"secure-history":secureHistory};
-  return `${intro("Secure", "Review business practices, act on findings and record what changes.")}
+  return `${serviceIntro("Secure","Check how your team protects its accounts, files and website. Get steps you can put into practice.","shield")}
     ${secureNavigation(route)}${specialistPanel("secure")}${Object.hasOwn(pages,route) ? pages[route]() : panel("Page unavailable",empty("Choose a Secure tab to continue."))}`;
 }
 
@@ -416,12 +452,12 @@ function secureFindings() {
   const items = [...secure.issues].sort((a,b) => severityRank[a.priority] - severityRank[b.priority]);
   return `<div class="stack"><p class="notice">Review the evidence and uncertainty before changing a setting. Marking a finding fixed records your report and does not independently verify it.</p>
     ${items.length ? items.map((item,index) => `<details class="card secure-finding"${index === 0 ? " open" : ""}>
-    <summary><span>${esc(item.title)}</span><span class="inline">${tag(labels[item.priority])}${tag(labels[item.status] || item.status)}</span></summary>
+    <summary><span>${esc(item.title)}</span><span class="inline">${priorityTag(item.priority)}${tag(labels[item.status] || item.status)}</span></summary>
     <div class="stack finding-content"><div class="two-col"><div><h3>What was reported</h3><p>${esc(item.observed)}</p></div>
     <div><h3>Why it matters</h3><p>${esc(item.why)}</p></div></div>
     <dl class="details-list"><dt>Affected asset</dt><dd>${esc(item.asset_label || "Business-wide")}</dd>
     <dt>Provenance</dt><dd>Self-reported</dd><dt>Latest response</dt><dd>${esc(labels[item.last_answer])}</dd>
-    <dt>Priority rationale</dt><dd>${esc(item.reason)}</dd><dt>Uncertainty</dt><dd>Reported by the business. Account settings have not been independently verified.</dd>
+    <dt>When to act</dt><dd><strong>${esc(priorityAdvice[item.priority] || "Review the reason below")}</strong> · ${esc(item.reason)}</dd><dt>Uncertainty</dt><dd>Reported by the business. Account settings have not been independently verified.</dd>
     <dt>Effort</dt><dd>${esc(item.remediation.effort)}</dd><dt>Cost</dt><dd>${esc(item.remediation.cost)}</dd>
     ${item.remediation.dependencies.length ? `<dt>Do first</dt><dd>${esc(item.remediation.dependencies.join(", "))}</dd>` : ""}</dl>
     <div><h3>What to do</h3><ol>${item.remediation.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
@@ -532,8 +568,14 @@ function actions() {
       <div class="inline">${select("status",["open","in_progress","done"],action.status,"Status")}
       <button class="button secondary compact" type="submit">Save status</button></div></form>`;
   }).join("");
-  return `${intro("Action Center", "Work through prerequisites and urgent actions, then record what your business has completed.")}
-    ${panel("Recommended actions",rows || empty("No actions recorded yet. Complete the Secure self-assessment to get recommendations from your answers."),"secure","Open assessment")}`;
+  const counts = Object.fromEntries(["open","in_progress","done"].map(status =>
+    [status,data.actions.filter(action => action.status === status).length]));
+  return `${serviceIntro("Action Center","See what to do next and record your team’s progress. Urgent actions and prerequisites come first.","actions")}
+    <div class="stack"><div class="cards" aria-label="Action status summary">
+    ${metric("To do",counts.open,"Ready to start","actions")}
+    ${metric("In progress",counts.in_progress,"Under way","activity")}
+    ${metric("Done",counts.done,"Reported complete","check")}</div>
+    ${panel("Recommended actions",rows || empty("No actions recorded yet. Complete the Secure self-assessment to get recommendations from your answers."),"secure","Open assessment")}</div>`;
 }
 
 function settings() {
@@ -542,10 +584,69 @@ function settings() {
     ["Business website",details.website],["Email platform",details.email],["Cloud storage",details.cloud],
     ["Employee accounts",details.accounts],["Backup practices",details.backups],
     ["Security concerns",details.concerns?.join(", ")]];
-  return `${intro("Settings","Review your business profile and choose a display theme.")}
+  return `${serviceIntro("Settings","Review your business details and choose how CyberBridge looks on this device.","settings")}
     <div class="two-col">${panel("Business profile",`<dl class="details-list">${display.map(([title,value]) =>
     `<dt>${title}</dt><dd>${esc(value || "Unspecified")}</dd>`).join("")}</dl>`)}
-    ${panel("Appearance",`<div class="inline"><p>Switch between light and dark mode.</p>${themeButton()}</div>`)}</div>`;
+    ${panel("Appearance",`<fieldset class="theme-picker"><legend>Display theme</legend>${[["light","sun","Light"],["dark","moon","Dark"]].map(([value,graphic,label]) =>
+      `<label class="choice">${icon(graphic)}<input type="radio" name="display-theme" value="${value}"${document.documentElement.dataset.theme === value ? " checked" : ""}>${label}</label>`).join("")}</fieldset>`)}</div>`;
+}
+
+// Presentation-only samples. These records never read from or write to the workspace.
+const receptionExamples = {
+  account:{label:"Help my staff protect their accounts",service:"Secure",route:"secure",graphic:"shield",
+    reply:"Start with the security self-assessment. Check whether each staff member has their own account and uses a second sign-in step."},
+  payment:{label:"A supplier asked us to pay a different account",service:"Verify",route:"verify-invoice",graphic:"verify",
+    reply:"Pause the payment. Confirm the request using a supplier number your business already trusts, then compare the invoice fields in Verify."},
+  lost:{label:"A staff member cannot access their business files",service:"Recover",route:"recover",graphic:"recover",
+    reply:"Start by noting which accounts and files are affected. Use Recover to create a checklist if you suspect a security incident."},
+};
+
+function receptionistResult(key) {
+  const example = Object.hasOwn(receptionExamples,key) ? receptionExamples[key] : receptionExamples.account;
+  return `<div class="preview-answer stack">${tile(example.graphic)}<h3>Suggested service: ${example.service}</h3>
+    <p>${example.reply}</p><div>${link(example.route,`Open ${example.service} ${icon("arrow")}`,"secondary")}</div></div>`;
+}
+
+function receptionistPreview() {
+  return `${serviceIntro("Receptionist preview","See how the AI receptionist could guide your team to Secure, Verify or Recover.","assist")}
+    <nav class="secure-nav" aria-label="Assistant navigation"><a href="#assistant">AI Assistant</a>
+    <a href="#assistant-receptionist" aria-current="page">Receptionist preview</a></nav>
+    <p class="notice preview-notice"><strong>Synthetic preview.</strong> Choose a fictional request. The replies are prewritten and no AI service is called.</p>
+    <div class="two-col preview-columns">
+      <section class="card stack"><h2>Try an example</h2>
+      <label class="field" for="reception-example">Example request<select id="reception-example">
+      ${Object.entries(receptionExamples).map(([key,example]) => `<option value="${key}">${example.label}</option>`).join("")}</select></label>
+      <div id="reception-result" aria-live="polite">${receptionistResult("account")}</div></section>
+      <section class="card stack"><h2>Open a service directly</h2>
+      <p class="muted">You can open the tools from your workspace at any time.</p>
+      ${services.map(([route,label,title,,graphic]) => `<a class="route-row" href="#${route}">${tile(graphic)}
+      <span><strong>${label}</strong><small>${title}</small></span>${icon("chevron")}</a>`).join("")}
+      <a href="#reports">Preview example report</a></section></div>`;
+}
+
+const exampleReport = {
+  name:"Melati Paperworks (fictional)",
+  findings:[
+    {title:"Some staff share a sign-in",level:"high",source:"self_reported",evidence:"Example questionnaire answer from the owner.",
+      action:"Give each staff member their own account and turn on two-step sign-in."},
+    {title:"Invoice payment details changed",level:"medium",source:"observed",evidence:"Example comparison of two fictional invoices.",
+      action:"Pause payment and confirm the change through a phone number you already trust."},
+    {title:"Recent backups may be hard to restore",level:"medium",source:"inferred",evidence:"Example reasoning from an unanswered restore-test question.",
+      action:"Test restoring a small file and record what happened."},
+  ],
+};
+
+function reportPreview() {
+  return `${serviceIntro("Security report preview","Preview how findings, evidence and next steps could appear in a report.","report")}
+    <p class="notice preview-notice"><strong>Synthetic preview.</strong> Every record below is fictional. This preview uses no workspace data and creates no report files.</p>
+    <article class="card stack report-sheet" aria-labelledby="example-report-title">
+    <header class="report-heading"><div>${tag("Example report")}<h2 id="example-report-title">${exampleReport.name}</h2>
+      <p>Security summary</p></div>${tile("report")}</header>
+    <div class="report-rows">${exampleReport.findings.map(item => `<section class="report-item">
+      <div class="spread"><h3>${item.title}</h3><div class="inline">${priorityTag(item.level)}${tag(labels[item.source])}</div></div>
+      <p class="muted"><strong>Example evidence</strong> ${item.evidence}</p><p><strong>Next step</strong> ${item.action}</p>
+      </section>`).join("")}</div>
+    <p class="small muted">Independent verification requires a separate authorized review. This example contains no independently verified findings.</p></article>`;
 }
 
 function render(focus = false) {
@@ -561,14 +662,18 @@ function render(focus = false) {
   } else if (!state.workspace) {
     app.innerHTML = appShell("onboarding",onboarding());
   } else {
-    const pages = {dashboard, assets, secure, actions, settings, history};
+    const pages = {dashboard, assets, secure, actions, settings, history, reports:reportPreview};
     const page = route === "verify" || route.startsWith("verify-") ? verifyPage(route) :
       route === "recover" || route.startsWith("recover-") ? recoverPage(route) : route.startsWith("secure-") ? secure() :
+      route === "assistant-receptionist" ? receptionistPreview() :
       route === "assistant" || route.startsWith("assistant-") ? assistantPage(route) :
       Object.hasOwn(pages,route) ? pages[route]() : dashboard();
     app.innerHTML = appShell(route,page);
   }
+  const title = app.querySelector("main h1")?.textContent;
+  document.title = title && route !== "home" ? `${title} | CyberBridge` : "CyberBridge";
   showFixtures();
+  refreshExtraAsset(app.querySelector("#onboarding"));
   if (focus) document.querySelector("#main-content")?.focus({preventScroll:true});
 }
 
@@ -586,10 +691,44 @@ function captureOnboarding(form) {
     draft.accounts = data.get("accounts");
     draft.backups = data.get("backups");
     draft.concerns = data.getAll("concerns");
-    draft.assets = data.get("extra_label") || data.get("extra_kind") ? [
-      {label:data.get("extra_label"),kind:data.get("extra_kind")}
-    ] : [];
+    draft.extraLabel = data.get("extra_label");
+    draft.extraKind = data.get("extra_kind");
   }
+}
+
+function refreshExtraAsset(form) {
+  const name = form?.elements.extra_label;
+  if (!name) return;
+  const kind = form.elements.extra_kind;
+  const hasName = Boolean(name.value.trim());
+  const hasKind = Boolean(kind.value);
+  name.required = hasKind;
+  kind.required = hasName;
+  name.setCustomValidity(!hasName && (hasKind || name.value) ? "Enter an asset name or clear the extra asset fields." : "");
+  form.querySelector("[data-extra-feedback]").textContent = hasName === hasKind
+    ? "" : hasName ? "Choose an asset type, or clear the extra asset." : "Enter an asset name, or clear the extra asset.";
+}
+
+function setDisplayTheme(value) {
+  theme(value);
+  const dark = value === "dark";
+  for (const toggle of document.querySelectorAll('[data-event="theme"]')) {
+    toggle.setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
+    toggle.innerHTML = icon(dark ? "sun" : "moon");
+  }
+  const choice = app.querySelector(`[name="display-theme"][value="${value}"]`);
+  if (choice) choice.checked = true;
+}
+
+function setWorkspaceMenu(open) {
+  const menu = app.querySelector("#workspace-menu");
+  const toggle = app.querySelector(".menu-toggle");
+  if (!menu || !toggle) return;
+  state.menu = open;
+  menu.classList.toggle("open",open);
+  toggle.setAttribute("aria-expanded",open);
+  if (open) (menu.querySelector("nav [aria-current]") || menu.querySelector("nav a"))?.focus();
+  else toggle.focus();
 }
 
 async function mutation(url, method, data, message) {
@@ -631,16 +770,15 @@ app.addEventListener("click", event => {
   const id = button.dataset.value;
   const action = button.dataset.event;
   if (action === "theme") {
-    theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-    for (const toggle of document.querySelectorAll('[data-event="theme"]')) {
-      const dark = document.documentElement.dataset.theme === "dark";
-      toggle.setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
-      toggle.innerHTML = icon(dark ? "sun" : "moon");
-    }
+    setDisplayTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   } else if (action === "menu") {
-    state.menu = !state.menu;
-    document.querySelector(".sidebar").classList.toggle("open",state.menu);
-    button.setAttribute("aria-expanded",state.menu);
+    setWorkspaceMenu(!state.menu);
+  } else if (action === "clear-extra-asset") {
+    const form = button.closest("form");
+    form.elements.extra_label.value = "";
+    form.elements.extra_kind.value = "";
+    refreshExtraAsset(form);
+    form.querySelector("[data-extra-feedback]").textContent = "Extra asset cleared. You can continue without it.";
   } else if (action === "specialist-explain") {
     runIn(button.closest(".card"),button,async () => {
       state.specialist = {...state.specialist, [id]: await request("/api/ai/explain","POST",{module:id})};
@@ -702,6 +840,11 @@ app.addEventListener("click", event => {
 
 app.addEventListener("change", event => {
   const field = event.target;
+  if (field.name === "extra_kind") refreshExtraAsset(field.form);
+  if (field.name === "display-theme" && ["light","dark"].includes(field.value)) setDisplayTheme(field.value);
+  if (field.id === "reception-example") {
+    app.querySelector("#reception-result").innerHTML = receptionistResult(field.value);
+  }
   changeAssistant(field);
   if (field.form?.id === "incident-report" && ["category","symptoms","exposures"].includes(field.name)) {
     updateImmediateGuidance(field.form);
@@ -716,6 +859,14 @@ app.addEventListener("change", event => {
   if (field.form?.id === "capture" && field.name === "category") {
     field.form.querySelector("[data-capture-guide]").innerHTML = captureGuide(field.value);
   }
+});
+
+app.addEventListener("input", event => {
+  if (event.target.name === "extra_label") refreshExtraAsset(event.target.form);
+});
+
+app.addEventListener("keydown", event => {
+  if (event.key === "Escape" && state.menu && matchMedia("(max-width:720px)").matches) setWorkspaceMenu(false);
 });
 
 async function screenshotBase64(file) {
@@ -751,7 +902,10 @@ app.addEventListener("submit", event => {
         render(true);
         return;
       }
-      await mutation("/api/onboarding","POST",state.onboarding,"Business workspace created.");
+      const {extraLabel,extraKind,...profile} = state.onboarding;
+      const label = extraLabel.trim();
+      const assets = label && extraKind ? [{label,kind:extraKind}] : [];
+      await mutation("/api/onboarding","POST",{...profile,assets},"Business workspace created.");
       navigate("dashboard");
     } else if (form.id === "asset-form") {
       if (!["website","domain"].includes(data.kind)) delete data.locator;
