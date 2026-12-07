@@ -34,6 +34,9 @@ RULES = (
 )
 
 
+REQUIRES_SECURE = {"shared-login-exposure", "ransomware-recovery-gap", "data-sharing-exposure", "website-change"}
+
+
 def signals(workspace) -> dict:
     secure = {}
     for issue in workspace.secure.get("issues", {}).values():
@@ -55,7 +58,11 @@ def signals(workspace) -> dict:
 
 
 def connections(workspace) -> list[dict]:
-    found = signals(workspace)
+    return connections_from(signals(workspace))
+
+
+def connections_from(found: dict) -> list[dict]:
+    """Apply the rules to {"secure": {code: ref}, "verify": {...}, "recover": {...}}. Used for offline evaluation."""
     result = []
     for rule_id, secure, verify, recover, priority, statement, step in RULES:
         groups = [[found["secure"][key] for key in sorted(secure & set(found["secure"]))],
@@ -64,6 +71,8 @@ def connections(workspace) -> list[dict]:
         present = [group for group in groups if group]
         if len(present) < 2:  # A connection needs evidence from at least two services.
             continue
+        if secure and rule_id in REQUIRES_SECURE and not groups[0]:
+            continue  # These rules describe a Secure gap, so they need that gap to be reported.
         evidence = list({ref["id"]: {key: ref[key] for key in ("id", "kind", "source_provenance")}
                          for group in present for ref in group}.values())
         codes = sorted(secure | verify | recover)

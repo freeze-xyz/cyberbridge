@@ -18,6 +18,8 @@ EMERGENCIES = (
     ("data", r"\b(?:data (?:leak|breach|exposed)|customer data (?:was )?(?:leaked|exposed|shared)|bocor|terdedah)\b",
              (("data",), ("data_shared",))),
 )
+INCIDENT_WORDS = (r"\b(?:incident|breach(?:ed)?|attack(?:ed)?|compromised|defaced|stolen|ransomware|insiden|diserang|dicuri|"
+                  r"pencerobohan)\b")
 # Topic codes used to pick knowledge articles. Matching is on words only.
 TOPICS = (
     ("mfa", r"\b(?:mfa|2fa|two.factor|second sign.in|2.step|authenticator|pengesahan dua)\b"),
@@ -29,7 +31,8 @@ TOPICS = (
     ("sender_mismatch", r"\b(?:phishing|suspicious (?:email|message)|scam|fake|pancingan|penipuan)\b"),
     ("unexpected_host", r"\b(?:link|url|pautan)\b"),
     ("invoice_bank", r"\b(?:invoice|bank details|new account|supplier|invois|pembekal)\b"),
-    ("shared_accounts", r"\b(?:shared account|same login|share (?:a |the )?login)\b"),
+    ("shared_accounts", r"\b(?:shared? (?:one |a |the |an |our )?(?:login|account|password)s?|same login|log masuk dikongsi)\b"),
+    ("site_change", r"\b(?:defaced|website (?:was |has been )?(?:changed|hacked|modified)|laman web (?:diubah|digodam))\b"),
     ("customer_data", r"\b(?:customer data|personal data|pdpa|data peribadi)\b"),
 )
 REPLIES = {
@@ -68,10 +71,12 @@ def triage(message: object, locale: str, workspace) -> dict:
             symptoms.extend(sym)
     emergency = [rule["text"] for rule in playbooks.IMMEDIATE
                  if set(rule["exposures"]) & set(exposures) or set(rule["symptoms"]) & set(symptoms)]
-    route = "recover" if emergency else guidance.route_question(text, "auto", "auto")
     topics = [code for code, pattern in TOPICS if re.search(pattern, text)]
-    articles = knowledge.for_codes([*exposures, *symptoms, *topics], limit=3, urgent_first=bool(emergency))
-    if route is None and articles:
+    incident = bool(re.search(INCIDENT_WORDS, text))
+    route = "recover" if emergency or incident else guidance.route_question(text, "auto", "auto")
+    articles = knowledge.for_codes([*exposures, *symptoms, *topics], limit=3, urgent_first=bool(emergency or incident))
+    if not emergency and not incident and articles and route in (None, "recover"):
+        # Without an incident word, a prevention question ("test our backup restore") belongs to its article's service.
         route = articles[0].module
     summary = _workspace_summary(workspace)
     label, page = PAGES.get(route, ("Choose a service", "services"))
