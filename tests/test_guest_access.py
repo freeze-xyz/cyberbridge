@@ -78,6 +78,16 @@ class GuestTests(unittest.TestCase):
             lambda_handler(rest("POST", "/api/onboarding", business("Fictional Member Co")), None)
         for token in (first, second):
             self.assertNotIn("Fictional Member Co", json.dumps(self.call(guest_event("GET", "/api/guest/reports/summary", token=token))[1]))
+        # A guest who knows a member's record ID still cannot change or remove it.
+        member_asset = {"request_id": uuid4().hex, "label": "Member office router", "kind": "device"}
+        member = self.call(rest("POST", "/api/assets", member_asset))[1]["workspace"]
+        member_id = next(asset["record_id"] for asset in member["assets"] if asset["label"] == "Member office router")
+        self.assertIn(self.call(guest_event("DELETE", f"/api/guest/assets/{member_id}", {}, token=first))[0], (200, 404))
+        self.assertIn(self.call(guest_event("PUT", f"/api/guest/assets/{member_id}", member_asset | {"label": "Hijacked"}, token=first))[0], (400, 404, 405))
+        after = json.dumps(self.call(rest("GET", "/api/workspace"))[1])
+        self.assertIn("Member office router", after)
+        self.assertNotIn("Hijacked", after)
+        self.assertNotIn("Member office router", json.dumps(self.call(guest_event("GET", "/api/guest/workspace", token=first))[1]))
         actors = [item["actor"]["S"] for key, item in self.client.items.items() if key[0].startswith("GUEST#")]
         self.assertTrue(all(re.fullmatch(r"guest-[0-9a-f]{32}", actor) for actor in actors))
     def test_bad_missing_or_expired_tokens_are_refused(self):
@@ -149,6 +159,31 @@ class GuestBedrockTests(unittest.TestCase):
         self.assertEqual((0, 2, 0), (allowance["attempts_remaining"], allowance["workspace_limit"], allowance["workspace_remaining"]))
         no_consent = call(event("POST", "/api/guest/ai/scenario", live | {"request_id": uuid4().hex, "approved": False}, token=tokens[2]))
         self.assertEqual(400, no_consent[0], "consent is still required on every live attempt")
+    def test_spending_cap_cannot_be_bypassed_with_new_guest_sessions(self):
+        client = FakeDynamo()
+        store = DynamoStore(client, "synthetic-table")
+        calls = []
+        class Model:
+            def advise(self, request):
+                calls.append(1)
+                return Advice(json.dumps(AI_REPLIES["recover"]), MODEL, simulated=False, usage=Usage(400, 300))
+        # Each attempt reserves its worst case, so a tiny USD budget allows very few attempts regardless of sessions.
+        pilot = Pilot(PilotSettings(model=MODEL, max_output=512, requests=100, budget=10_000, per_workspace=3), store, lambda: Model())
+        platform = Platform(store, pilot=pilot)
+        def call(evt):
+            with patch.dict(os.environ, GUEST_CONFIG | {"CB_GUEST_SESSIONS_PER_HOUR": "50"}, clear=True), \
+                 patch("cyberbridge.platform.lambda_api._production_platform", return_value=platform):
+                response = lambda_handler(evt, None)
+            return response["statusCode"], json.loads(response["body"])
+        live = {"scenario": "account_exposure", "mode": "live_synthetic", "approved": True}
+        for _ in range(20):
+            token = call(guest_event("POST", "/api/guest/session", {}))[1]["token"]
+            call(guest_event("POST", "/api/guest/ai/scenario", live | {"request_id": uuid4().hex}, token=token))
+        allowance = call(guest_event("GET", "/api/guest/ai", token=token))[1]["allowance"]
+        self.assertLess(len(calls), 20, "the USD cap stops live calls across fresh guest sessions")
+        self.assertLessEqual(allowance["reserved_micro_usd"], 10_000, "spend never exceeds the global budget")
+        self.assertGreater(len(calls), 0)
+        self.assertEqual(len(calls), allowance["attempts_used"], "refused attempts are never sent to the model")
     def test_per_workspace_setting_is_bounded_and_off_by_default(self):
         self.assertEqual(0, PilotSettings().per_workspace)
         for bad in (-1, 101, "2"):
