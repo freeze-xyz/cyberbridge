@@ -15,8 +15,10 @@ from .providers import AIProvider, AIProviderError, BedrockAIProvider, Usage
 
 MODEL = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
 ROUTING_APPROVAL = "global-synthetic-only"
-DEPLOYMENT_LIMIT = 5
-ESTIMATE_LIMIT = 50_000  # USD 0.05, expressed in millionths of a dollar.
+DEPLOYMENT_LIMIT = 5        # Default attempts when not explicitly configured.
+ESTIMATE_LIMIT = 50_000     # Default estimate cap: USD 0.05, in millionths of a dollar.
+MAX_DEPLOYMENT_LIMIT = 100  # Hard ceiling for an explicitly approved deployment allowance.
+MAX_ESTIMATE_LIMIT = 1_000_000  # Hard ceiling: USD 1.00 estimated, not an AWS billing cap.
 TEXT_INPUT_RESERVE = 4096
 IMAGE_INPUT_RESERVE = 6144
 _MODEL_ID = re.compile(r"global\.[a-z0-9][a-z0-9.:-]{1,160}", re.ASCII)
@@ -44,7 +46,7 @@ class PilotSettings:
     def __post_init__(self) -> None:
         if not isinstance(self.model, str) or not _MODEL_ID.fullmatch(self.model):
             raise ConfigurationError("The pilot requires a global Bedrock Runtime inference profile ID")
-        bounds = ((self.max_output, 64, 512), (self.requests, 1, DEPLOYMENT_LIMIT), (self.budget, 1, ESTIMATE_LIMIT),
+        bounds = ((self.max_output, 64, 512), (self.requests, 1, MAX_DEPLOYMENT_LIMIT), (self.budget, 1, MAX_ESTIMATE_LIMIT),
                   (self.connect_timeout, 1, 5), (self.read_timeout, 2, 15), (self.input_rate, 1, 100), (self.output_rate, 1, 100))
         if any(type(value) is not int or not low <= value <= high for value, low, high in bounds):
             raise ConfigurationError("Pilot limits must be within the documented bounds")

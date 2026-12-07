@@ -27,6 +27,18 @@ Parameters:
     Default: 5
     MinValue: 1
     MaxValue: 100
+  AiMaxRequests:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 100
+    Description: Cumulative live attempts across all users and features, counted in the retained ledger (failed attempts count).
+  AiBudgetMicroUsd:
+    Type: Number
+    Default: 50000
+    MinValue: 1
+    MaxValue: 1000000
+    Description: Cumulative estimated inference cap in millionths of a USD (1000000 = USD 1). An application limit, not an AWS billing cap.
 Conditions:
   HasSiteDomain: !Not [!Equals [!Ref SiteDomain, '']]
   AiPilotEnabled: !And
@@ -216,8 +228,8 @@ Resources:
           CB_AI_OUTPUT_RATE: !Sub '${AiOutputRate}'
           # Durable, deployment-wide pilot limits enforced by the ledger before each call (not a billing cap).
           CB_AI_MAX_OUTPUT: '512'
-          CB_AI_MAX_REQUESTS: '5'
-          CB_AI_BUDGET_MICRO_USD: '50000'
+          CB_AI_MAX_REQUESTS: !Sub '${AiMaxRequests}'
+          CB_AI_BUDGET_MICRO_USD: !Sub '${AiBudgetMicroUsd}'
       Events:
         Workspace:
           Type: Api

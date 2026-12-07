@@ -60,8 +60,8 @@ class PilotSchemaTests(unittest.TestCase):
     def test_configuration_is_off_by_default_and_requires_matching_approval(self):
         self.assertIsNone(PilotSettings.approved({}))
         self.assertEqual(MODEL, PilotSettings.approved(APPROVED).model)
-        for config in ({"CB_AI_APPROVED_MODEL": ""}, {"CB_AI_ROUTING_APPROVAL": ""}, {"CB_AI_MAX_REQUESTS": "6"},
-                       {"CB_AI_BUDGET_MICRO_USD": "50001"}, {"CB_AI_OUTPUT_RATE": "4"}, {"CB_AI_MAX_OUTPUT": "0"},
+        for config in ({"CB_AI_APPROVED_MODEL": ""}, {"CB_AI_ROUTING_APPROVAL": ""}, {"CB_AI_MAX_REQUESTS": "101"},
+                       {"CB_AI_BUDGET_MICRO_USD": "1000001"}, {"CB_AI_OUTPUT_RATE": "4"}, {"CB_AI_MAX_OUTPUT": "0"},
                        {"CB_BEDROCK_REGION": "us-east-1"}):
             with self.subTest(config=config), self.assertRaises(ConfigurationError):
                 PilotSettings.approved(APPROVED | config)
