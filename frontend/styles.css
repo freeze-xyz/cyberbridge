@@ -1594,8 +1594,14 @@ h1, h2, h3 { letter-spacing: -.028em; }
     margin: 0 0 1rem; padding: 0 0 .65rem; color: #000; background: #fff; border-bottom: 1px solid #555;
   }
   .report-heading .tile-icon { display: none; }
-  .report-section { padding-block: .65rem; }
-  .report-section > h3 { break-after: avoid; }
-  .report-item, .connection-item, .report-counts div, .ranked-list > li { break-inside: avoid; }
+  .report-section { padding-block: .65rem; break-before: auto; break-after: auto; }
+  .report-section > h3, .report-item > h4 { break-after: avoid; }
+  .report-item, .connection-item, .report-counts div, .ranked-list > li, .report-executive { break-inside: avoid; }
+  /* Sections with nothing to report are omitted from print so they cannot leave nearly empty pages. */
+  .report-section:has(> .empty) { display: none !important; }
+  .report-sheet, .report-body, .report-body > * { height: auto; min-height: 0; }
+  .report-body.stack > * + * { margin-top: .5rem; }
+  p, li { orphans: 3; widows: 3; }
+  a[href]::after { content: none; }
   .report-sheet :is(.card,.tag,.empty,.notice,.connection-item,.evidence-list li) { color: #000; background: #fff; box-shadow: none; }
 }

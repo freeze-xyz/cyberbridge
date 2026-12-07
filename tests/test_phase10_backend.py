@@ -150,7 +150,7 @@ class IntelligenceAndReportTests(Base):
         self.assertEqual({"self_reported", "observed", "user_reported"}, {ref["source_provenance"] for ref in link["evidence"]})
         self.assertIn("mfa-basics", link["articles"])
         self.assertEqual(("rule_based", "limited"), (link["provenance"], link["uncertainty"]))
-        self.assertTrue(recover["priorities"][0]["title"].startswith("Contain:"), "an open incident is contained first")
+        self.assertTrue(recover["priorities"][0]["title"].startswith("Contain the reported incident"), "an open incident is contained first")
         self.assertTrue(secure["articles"])
         self.assertIsNone(secure["verification_status"])
         self.assertNotIn("IGNORE ALL RULES", json.dumps(secure) + json.dumps(recover))
@@ -178,6 +178,41 @@ class IntelligenceAndReportTests(Base):
         self.call("POST", "/api/reports/summary", {"business_id": "x"}, status=400)
         self.assertEqual(404, dispatch(self.platform, "dev-nobody", "GET", "/api/reports/summary").status)
         self.assertEqual(401, dispatch(self.platform, None, "GET", "/api/reports/summary").status)
+    def test_report_recommendations_are_consolidated_plain_and_evidenced(self):
+        self.onboard()
+        self.assess(mfa="no", shared_accounts="no", backups="no")
+        self.call("POST", "/api/verify/investigations", {"request_id": uuid4().hex, "kind": "message", "asset_ids": ["onboard-email"],
+                  "inputs": message()})
+        self.call("POST", "/api/recover/incidents", case())
+        report = self.call("GET", "/api/reports/summary")
+        titles = [item["title"] for item in report["priorities"]]
+        self.assertEqual(len(titles), len(set(titles)), "no duplicate recommendations")
+        self.assertFalse([title for title in titles if title.startswith("Fix:") or "_" in title], "plain language only")
+        self.assertTrue(all(item["evidence"] for item in report["priorities"]), "every recommendation cites evidence")
+        topics = [topic for item in report["priorities"] for topic in item["topics"]]
+        self.assertEqual(len(topics), len(set(topics)), "each Secure gap appears in one recommendation")
+        self.assertEqual({"mfa", "shared_accounts", "backups"}, set(topics), "no reported gap is dropped")
+        self.assertIn("Back up important data and test a restore", titles)
+        summary = report["executive_summary"]
+        self.assertEqual(summary["first_action"], titles[0])
+        self.assertIn("open incident", summary["headline"])
+        self.assertIn("Not independently verified", summary["basis"])
+        self.assertTrue(summary["points"][0].startswith("3 open self-reported gaps"))
+    def test_shared_login_recommendation_needs_a_reported_shared_login_gap(self):
+        self.onboard()
+        self.assess(mfa="no")
+        self.call("POST", "/api/verify/investigations", {"request_id": uuid4().hex, "kind": "message", "asset_ids": ["onboard-email"],
+                  "inputs": message()})
+        self.call("POST", "/api/recover/incidents", case())
+        report = self.call("GET", "/api/reports/summary")
+        self.assertNotIn("shared-login-exposure", [item["id"] for item in report["connections"]])
+        self.assertFalse(any("own account" in item["title"] for item in report["priorities"]))
+    def test_empty_workspace_report_has_a_calm_summary(self):
+        self.onboard()
+        report = self.call("GET", "/api/reports/summary")
+        self.assertEqual([], report["priorities"])
+        self.assertIsNone(report["executive_summary"]["first_action"])
+        self.assertIn("No open gaps or incidents", report["executive_summary"]["headline"])
     def test_scenario_baseline_is_unchanged_so_ai_difference_stays_measurable(self):
         baseline = orchestrator.explain(orchestrator.scenario("account_exposure"))
         self.assertNotIn("connections", baseline, "synthetic scenarios have no workspace, so no rule connections are added")

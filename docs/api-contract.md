@@ -38,12 +38,17 @@ An `ArticleSummary` is `{id, module, title, summary, urgent}`. An `Article` adds
 
 `POST /api/ai/scenario` and `GET /api/ai` are unchanged. Synthetic scenarios carry no `connections` or `priorities`.
 
+Phase 12 additions (additive):
+- Each priority adds `topics: [code]` and `articles: [id]`. Titles are plain language. A Secure gap that a connection already covers is merged into that connection and not listed again.
+- Connections add `topics: [code]`, the Secure gaps they cover.
+
 ## New: report
 `GET /api/reports/summary`, or `POST /api/reports/summary` `{locale?: "en"|"ms"}`
 ```json
 {"report": {"version": 1, "generated_at": "ISO-8601", "locale": "en", "business": "string", "sector": "string", "disclaimer": "string"},
  "summary": {"assets": 0, "coverage": {}, "open_findings": {"high": 1}, "actions": {"open": 2}, "active_reviews": 0,
              "incidents": {"open": 0, "contained": 0, "closed": 0}},
+ "executive_summary": {"headline": "string", "points": ["string"], "first_action": "string|null", "basis": "string"},
  "priorities": [], "connections": [],
  "secure": [{"title", "priority", "status", "provenance": "self_reported", "asset", "steps": [], "confirm"}],
  "improvements": {}, "website": null | {"target", "label", "score", "band", "confidence", "statement", "findings": [], "comparison"},

@@ -77,35 +77,84 @@ def connections_from(found: dict) -> list[dict]:
                          for group in present for ref in group}.values())
         codes = sorted(secure | verify | recover)
         result.append({"id": rule_id, "priority": priority, "statement": statement, "first_step": step,
+                       "topics": sorted(secure & set(found["secure"])),
                        "modules": [name for name, group in zip(("secure", "verify", "recover"), groups) if group],
                        "evidence": evidence, "uncertainty": "limited", "provenance": "rule_based",
                        "articles": [article.id for article in knowledge.for_codes(codes, limit=2)]})
     return sorted(result, key=lambda item: (RANK[item["priority"]], item["id"]))
 
 
-def priorities(workspace, limit: int = 5) -> list[dict]:
-    """Ranked next actions with the reason each one is placed where it is."""
+# Plain-language actions for each Secure topic. Used instead of internal keys in every recommendation.
+ACTIONS = {
+    "mfa": "Turn on a second sign-in step for email and admin accounts",
+    "shared_accounts": "Give each person their own work account",
+    "access": "Review staff access and remove what is no longer needed",
+    "customer_data": "Keep customer information only where needed and limit who can see it",
+    "cloud_sharing": "Review files shared outside the business",
+    "backups": "Back up important data and test a restore",
+    "website": "Update your website software and review who can administer it",
+    "updates": "Turn on security updates for devices and business apps",
+}
+TOPIC_NAMES = {"mfa": "multi-factor authentication", "shared_accounts": "individual employee accounts", "access": "employee access",
+               "customer_data": "customer information", "cloud_sharing": "cloud sharing", "backups": "backup readiness",
+               "website": "website protection", "updates": "software updates"}
+
+
+def _ref(item: dict) -> dict:
+    return {key: item[key] for key in ("id", "kind", "source_provenance")}
+
+
+def priorities(workspace, limit: int = 6) -> list[dict]:
+    """Ranked, de-duplicated next actions. Each cites its evidence and explains its position.
+    A Secure gap covered by a cross-service connection is merged into that connection, not listed twice."""
     items = []
-    titles = {incident.record_id: incident.title for incident in workspace.incidents}
     for case in workspace.recoveries.values():
         incident = next((item for item in workspace.incidents if item.record_id == case["id"]), None)
         if incident and incident.status.value == "open":
-            items.append({"rank": 0, "title": f"Contain: {titles[case['id']]}", "reason": "An open incident was reported.",
-                          "target": f"recover-case-{case['id']}", "evidence": [{"id": case["id"], "kind": "incident",
-                                                                                 "source_provenance": "user_reported"}]})
+            items.append({"rank": 0, "title": f"Contain the reported incident: {incident.title.lower()}",
+                          "reason": "Your business reported an open incident. Follow its containment steps first.",
+                          "target": f"recover-case-{case['id']}", "topics": [], "articles": [],
+                          "evidence": [{"id": case["id"], "kind": "incident", "source_provenance": "user_reported"}]})
+    covered = set()
     for link in connections(workspace):
-        items.append({"rank": RANK[link["priority"]] + 0.5, "title": link["first_step"], "reason": link["statement"],
-                      "target": "secure-findings" if "secure" in link["modules"] else "recover", "evidence": link["evidence"]})
+        fresh = [topic for topic in link["topics"] if topic not in covered]
+        if link["topics"] and not fresh:
+            continue  # Every Secure gap it would fix already has a recommendation.
+        covered.update(link["topics"])
+        items.append({"rank": RANK[link["priority"]] + 0.5, "title": link["first_step"].rstrip("."), "reason": link["statement"],
+                      "target": "secure-findings" if "secure" in link["modules"] else "recover", "topics": link["topics"],
+                      "articles": link["articles"], "evidence": link["evidence"]})
     for key, issue in signals(workspace)["secure"].items():
-        items.append({"rank": RANK.get(issue["priority"], 2) + 1, "title": f"Fix: {key.replace('_', ' ')}",
-                      "reason": "Reported in your self-assessment.", "target": "secure-findings",
-                      "evidence": [{key: issue[key] for key in ("id", "kind", "source_provenance")}]})
-    seen, ranked = set(), []
-    for item in sorted(items, key=lambda entry: entry["rank"]):
-        if item["title"] not in seen:
-            seen.add(item["title"])
-            ranked.append({key: value for key, value in item.items() if key != "rank"})
-    return ranked[:limit]
+        if key in covered or key not in ACTIONS:
+            continue
+        items.append({"rank": RANK.get(issue["priority"], 2) + 1, "title": ACTIONS[key],
+                      "reason": f"Your self-assessment reports a gap in {TOPIC_NAMES[key]}.", "target": "secure-findings",
+                      "topics": [key], "articles": [article.id for article in knowledge.for_codes([key], limit=1)],
+                      "evidence": [_ref(issue)]})
+    ranked = sorted(items, key=lambda entry: (entry["rank"], entry["title"]))
+    return [{key: value for key, value in item.items() if key != "rank"} for item in ranked[:limit]]
+
+
+def executive_summary(workspace, priorities_list: list[dict], connections_list: list[dict]) -> dict:
+    """A short, code-owned overview for the top of the report. Counts only, with provenance stated."""
+    gaps = signals(workspace)["secure"]
+    open_cases = sum(1 for incident in workspace.incidents if incident.status.value != "closed" and incident.record_id in workspace.recoveries)
+    reviews = sum(1 for item in workspace.investigations.values() if item.get("state") == "active")
+    high = sum(1 for item in gaps.values() if item.get("priority") in ("high", "critical"))
+    if open_cases:
+        headline = "Act on the open incident first, then close the gaps that made it more likely."
+    elif connections_list:
+        headline = "Several reported weaknesses are connected. Fixing the first action below reduces more than one risk."
+    elif gaps:
+        headline = "No incident is open. Work through the reported gaps in the order below."
+    else:
+        headline = "No open gaps or incidents are recorded. Reassess regularly to keep this current."
+    points = [f"{len(gaps)} open self-reported gap{'s' if len(gaps) != 1 else ''}" + (f", {high} high priority" if high else ""),
+              f"{reviews} active Verify review{'s' if reviews != 1 else ''} with observed indicators",
+              f"{open_cases} open or contained incident{'s' if open_cases != 1 else ''} reported by your business",
+              f"{len(connections_list)} connection{'s' if len(connections_list) != 1 else ''} between services"]
+    return {"headline": headline, "points": points, "first_action": priorities_list[0]["title"] if priorities_list else None,
+            "basis": "Based on self-reported answers, submitted fields and incidents your business reported. Not independently verified."}
 
 
 def website_note(workspace) -> dict | None:

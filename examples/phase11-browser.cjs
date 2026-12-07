@@ -217,10 +217,11 @@ async function createLinkedRecords(page,address) {
   assert.match(await connection.textContent(),/Observed/);
   assert.match(await connection.textContent(),/Reported by your business/);
   const first = explanation.locator(".ranked-list > li").first();
-  assert.match(await first.textContent(),/Contain:/);
+  assert.match(await first.textContent(),/Contain the reported incident/);
+  assert.doesNotMatch(await explanation.textContent(),/Fix: [a-z_ ]+$|Fix: mfa|Fix: shared/m, "plain-language recommendations");
   assert.match(await first.getByRole("link",{name:"Open next step"}).getAttribute("href"),/^#recover-case-incident-/);
   await page.goto(`${address}/#actions`);
-  await page.getByText("An open incident was reported.",{exact:true}).waitFor();
+  await page.getByText("Your business reported an open incident. Follow its containment steps first.",{exact:true}).first().waitFor();
   await page.goto(`${address}/#secure-website`);
   await heading(page,"Check the demonstration website");
   await page.getByRole("checkbox",{name:/I authorize a read-only check/}).check();
@@ -247,9 +248,16 @@ async function verifyReport(page,address,device) {
   if (device === "desktop") {
     assert.match(await sheet.textContent(),/Practice website results/);
     assert.match(await sheet.textContent(),/Observed in submitted fields/);
-    assert.match(await sheet.textContent(),/Contain:/);
+    assert.match(await sheet.textContent(),/Contain the reported incident/);
+    assert.match(await sheet.textContent(),/Executive summary/);
+    assert.match(await sheet.textContent(),/Start with/);
+    const titles = await sheet.locator(".ranked-list > li > strong").allTextContents();
+    assert.equal(new Set(titles).size,titles.length,"no duplicate recommendations");
+    assert.ok(titles.every(title => !/^Fix: /.test(title)),"no internal labels");
+    assert.equal(await sheet.locator(".ranked-list > li").filter({hasNot:page.locator(".evidence-list")}).count(),0,
+      "every recommendation shows supporting evidence");
   } else {
-    assert.doesNotMatch(await sheet.textContent(),/Fictional Melati Retail|Practice website results|Contain:/);
+    assert.doesNotMatch(await sheet.textContent(),/Fictional Melati Retail|Practice website results|Contain the reported incident/);
     await page.getByLabel("Language / Bahasa").selectOption("ms");
     await heading(page,"Laporan keselamatan");
     await button(page,"Jana laporan").click();
@@ -266,7 +274,18 @@ async function verifyReport(page,address,device) {
     await page.emulateMedia({media:"print"});
     assert.equal(await button(page,"Generate report").isVisible(),false);
     assert.equal(await page.getByRole("navigation",{name:"Workspace",exact:true}).isVisible(),false);
-    assert.ok((await page.pdf(output ? {path:path.join(output,"synthetic-security-report.pdf")} : {})).length > 1000);
+    const pdf = await page.pdf({format:"A4",...(output ? {path:path.join(output,"synthetic-security-report.pdf")} : {})});
+    assert.ok(pdf.length > 1000);
+    // Pagination: compare exported pages with the print height of the report at A4 content width (178 x 265 mm).
+    const pdfPages = (pdf.toString("latin1").match(/\/Type\s*\/Page(?!s)/g) || []).length;
+    await page.setViewportSize({width:673,height:1002});
+    const printHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+    const minimumPages = Math.max(1,Math.ceil(printHeight / 1002));
+    const emptySections = await page.locator(".report-section:has(> .empty)").evaluateAll(nodes => nodes.filter(node => getComputedStyle(node).display !== "none").length);
+    console.log(`PDF pages: ${pdfPages} (content needs about ${minimumPages}; print height ${printHeight}px; visible empty sections ${emptySections})`);
+    assert.ok(pdfPages <= minimumPages + 1,"no more than one page lost to section breaks");
+    assert.equal(emptySections,0,"empty report sections are omitted from print");
+    await page.setViewportSize(sizes[device]);
     await page.emulateMedia({media:"screen"});
   }
   await capture(page,device,"reports");

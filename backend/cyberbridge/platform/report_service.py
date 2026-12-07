@@ -44,6 +44,7 @@ def build(workspace, secure: dict, response: dict, locale: str = "en") -> dict:
     codes += [row["code"] for item in response["investigations"] for row in item["report"].get("indicators", [])]
     codes += [code for item in incidents for code in (item["category"], *item["exposures"], *item["symptoms"])]
     website = secure.get("website_assessment")
+    ranked, links = intelligence.priorities(workspace), intelligence.connections(workspace)
     return {
         "report": {"version": VERSION, "generated_at": datetime.now(UTC).isoformat(timespec="seconds"), "locale": locale,
                    "business": workspace.profile.display_name, "sector": workspace.profile.sector, "disclaimer": DISCLAIMER},
@@ -51,8 +52,9 @@ def build(workspace, secure: dict, response: dict, locale: str = "en") -> dict:
                     "actions": actions, "active_reviews": len(response["investigations"]),
                     "incidents": {status: sum(1 for item in incidents if item["status"] == status)
                                   for status in ("open", "contained", "closed")}},
-        "priorities": intelligence.priorities(workspace),
-        "connections": intelligence.connections(workspace),
+        "executive_summary": intelligence.executive_summary(workspace, ranked, links),
+        "priorities": ranked,
+        "connections": links,
         "secure": [{"title": item["title"], "priority": item["priority"], "status": item["status"], "provenance": "self_reported",
                     "asset": item.get("asset_label"), "steps": item["remediation"]["steps"][:3], "confirm": item["remediation"]["confirm"]}
                    for item in issues],

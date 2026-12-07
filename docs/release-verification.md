@@ -1,6 +1,8 @@
 # Final release verification
 
-The candidate is the backend at `develop/phase-10-backend` plus the redesigned frontend from the Codex worktree. Production currently runs `7afc52c` with live AI enabled (1 of 5 attempts used).
+The candidate is `develop/phase-12-final-integration`: backend `fe5cf40` merged with frontend `624fc16`, plus the report quality fixes. Production currently runs `7afc52c` with live AI enabled (1 of 5 attempts used).
+
+Browser journeys: `examples/phase11-browser.cjs` with `CB_PLAYWRIGHT_MODULE` (local `playwright-core`) and `CB_CHROME` set. They cover desktop and mobile, both themes, English and Malay, onboarding, receptionist, knowledge, Secure, Verify, Recover, Action Center, reports, PDF pagination and sign-out, with no live AI requests.
 
 ## Automated gates (run before every deployment)
 ```powershell
@@ -65,15 +67,44 @@ Use fictional businesses and volunteer testers only, with no real business data.
 
 Report the median and range, the number of testers and every limitation. Small fictional samples show feasibility, not population effect.
 
-## Competition criteria self-assessment
-The official CendekiAwan 2026 rubric was not found in the public sources checked. The rows below use commonly used criteria as an assumption. Replace them with the official rubric when it is available.
-
-| Assumed criterion | Evidence available | Gap |
+## Measured indicators available now (no real users)
+| Indicator | Value | Kind |
 |---|---|---|
-| Problem relevance (Malaysian SMEs) | Malaysia-specific escalation (Cyber999, NSRC 997, JPDP), bilingual content | User research with real SMEs not done |
-| Use of AWS and Amazon Bedrock | Live Haiku 4.5 through the global profile from ap-southeast-5, with CloudWatch and ledger evidence. Serverless on Lambda, API Gateway, DynamoDB, Cognito, S3 and CloudFront. | Only 1 live call so far, by design |
-| Technical quality | 180+ automated tests, rollback tests against deployed releases, least-privilege IAM | Authenticated two-tester check pending |
-| Security and responsible AI | Workspace data never sent to a model, alias-only prompts, output validation, durable spend cap, human review | Page shell is public. Revoked tokens remain valid for up to 1 hour. |
-| Innovation | Cross-service reasoning that connects Secure, Verify and Recover, with measured AI difference | Real-site website checks not implemented |
-| Usability and demo | Redesigned frontend in progress (Codex) | Recording not yet made |
-| Impact and feasibility | Methodology above, cost of about USD 0.002 per explanation | Impact study not run |
+| Live Bedrock inference latency | 2,639 ms in the app, 2,478 ms in Bedrock | Verified in production (1 call) |
+| Inference tokens and estimated cost | 380 input, 392 output, USD 0.002340 | Verified in production (1 call) |
+| AI added reasoning | 6 new statements, 3 linking several records | Verified in production (1 call) |
+| Spending control | 5-attempt durable cap, held under 16 concurrent requests | Tested locally. Production ledger shows 1 of 5 used. |
+| Receptionist routing and urgency | 1.0 on 27 labelled fictional messages, 1 known negation limitation | Synthetic dataset |
+| Exposure-score change (practice website) | Before profile higher than after, with each resolved check listed | Synthetic demonstration |
+| Report export | 4 A4 pages for about 3.45 pages of content, no empty sections printed | Measured in the browser journey |
+
+Task completion and recommendation usefulness need volunteer testers using the methodology above. Neither has been measured yet.
+
+## Official competition criteria scorecard
+Source: AWS CendekiAwan Amazon Bedrock webinar, 3 December 2026, slide 19. There are 8 criteria at 4 marks each (1 Poor, 2 Fair, 3 Good, 4 Excellent), for a maximum of 32.
+
+Evidence key: **P** verified in production, **I** implemented and tested locally, **S** synthetic demonstration only, **N** not implemented or not measured.
+
+| Criterion | Conservative score | Evidence | What holds it back |
+|---|---|---|---|
+| 1. Real Problem | 3 | **I** Problem framed around nontechnical Malaysian SMEs with local escalation (Cyber999, NSRC 997, JPDP), bilingual | **N** No interviews or data from real SMEs |
+| 2. Fresh Idea | 3 | **I** One workspace that connects Secure, Verify and Recover. **S** Bedrock explains how the risks connect. **I** Receptionist front door. | Individual checks resemble existing tools |
+| 3. Built on AWS | 4 | **P** Bedrock Haiku 4.5 live from ap-southeast-5, Lambda, API Gateway REST with a Cognito authorizer, DynamoDB with point-in-time recovery, S3 behind CloudFront with OAC, least-privilege IAM, CloudWatch evidence | Only 1 live inference so far, by design |
+| 4. Easy to Use | 3 | **I** Redesigned UI, receptionist, plain-language recommendations, English and Malay, light and dark themes, 320 to 1440 px layouts, contrast checks | **N** No usability testing with real users |
+| 5. Clear Impact | 2 | **P** Cost and latency per AI explanation. **S** Exposure-score reduction on the practice site. Measurement method ready. | **N** No real task-completion or outcome data |
+| 6. Usable in Real Life | 2 | **P** Invite-only authenticated beta with 5 testers, tenant isolation tested locally, rollback-safe | **N** Two-tester production isolation check pending. Website checks cover only the practice site. Workspace AI stays rule-based by policy. |
+| 7. Can Grow | 3 | **P** Serverless pay-per-request stack, about USD 0.002 per explanation. **I** Multi-tenant model and report API. | **N** Real-site scanning, more languages and integrations not built |
+| 8. Clear Pitch | 2 | **I** Demonstration journey below and recorded evidence | **N** Pitch and recording not yet produced |
+| **Total** | **22 / 32** | | Raising Clear Impact, Usable in Real Life and Clear Pitch has the most effect |
+
+## Demonstration journey (fictional business, about 5 minutes)
+Use one prepared fictional tester. State on screen that the business and results are fictional.
+1. **Receptionist:** type "We think someone used our email password". The receptionist detects urgency, shows the fixed emergency steps first and links to Recover.
+2. **Secure:** answer the assessment with no second sign-in step and no tested backups. Findings appear marked self-reported, each with remediation steps.
+3. **Verify:** review a fictional message asking for a one-time code. Indicators appear as observed in submitted fields, and the app explicitly says the message's authenticity is undecided.
+4. **Recover:** report the exposure from the Verify review. A checklist with the "Act now" steps appears. Complete one step.
+5. **Bedrock:** in AI Assistant, run the account-exposure scenario with consent, using one live attempt. Show the rule-based and Bedrock answers side by side, the "added by the model" counts, tokens, cost, latency and the remaining allowance.
+6. **Report:** generate it and show the executive summary, the ranked recommendations without duplicates, each with evidence, and the PDF export.
+7. **Reassessment:** answer MFA yes and run the practice website check "after". The finding moves to user-reported resolved, the score falls, and resolved checks are listed. Point out that nothing is marked independently verified.
+
+Keep at least 2 live attempts: one for the recording and one spare.

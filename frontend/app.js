@@ -815,10 +815,15 @@ function reportWebsite(website) {
 
 function reportDocument(data) {
   const {report,summary,priorities,connections,secure,improvements,website,verify,recover,articles} = data;
+  const overview = data.executive_summary;
   return `<article class="card stack report-sheet" aria-labelledby="report-title">
     <header class="report-heading"><div><h2 id="report-title">${esc(report.business)}</h2><p>${esc(report.sector)} · ${formatDate(report.generated_at)}</p>
       <p class="small">${tr("Security report","Laporan keselamatan")} · v${esc(report.version)}</p></div>${tile("report")}</header>
     <div class="report-body stack"><p class="notice" lang="en">${esc(report.disclaimer)}</p>${englishContent()}
+    ${overview ? `<section class="report-section report-executive stack"><h3>${tr("Executive summary","Ringkasan eksekutif")}</h3>
+      <p lang="en"><strong>${esc(overview.headline)}</strong></p>${textList(overview.points,"ul","en")}
+      ${overview.first_action ? `<p><strong>${tr("Start with","Mulakan dengan")}:</strong> <span lang="en">${esc(overview.first_action)}</span></p>` : ""}
+      <p class="small muted" lang="en">${esc(overview.basis)}</p></section>` : ""}
     ${reportSection(tr("Workspace summary","Ringkasan ruang kerja"),reportCounts(summary))}
     ${reportSection(tr("Ranked next actions","Tindakan mengikut keutamaan"),priorityList(priorities))}
     ${reportSection(tr("Connections across services","Perkaitan antara perkhidmatan"),connectionList(connections,articles))}
