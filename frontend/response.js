@@ -108,7 +108,7 @@ function verifyPage(route) {
   const caseId = workflowRoute(route,"verify-case","verify");
   const item = state.response.investigations.find(report => report.id === caseId);
   const kind = route === "verify-invoice" ? "invoice" : route === "verify-url" ? "url" : "message";
-  return `${intro("Verify","Review messages, invoices and links before you respond or approve a payment.")}
+  return `${intro("Verify","Review messages, invoices and links before you respond or approve a payment.")}${specialistPanel("verify")}
     <nav class="secure-nav" aria-label="Verify workspace">${reviewTabs.map(([target,title]) =>
     `<a href="#${target}"${current(route,target)}>${title}</a>`).join("")}</nav>
     <div class="stack"><p class="notice">Use fictional inputs in this workspace. Keep credentials, recovery codes and customer data out of forms. Links are reviewed offline, and matching invoice fields do not prove authenticity.</p>
@@ -206,7 +206,7 @@ function recoverPage(route) {
   const content = caseId ? selected ? incidentDetail(selected) : panel("Incident",empty("This incident is unavailable.")) :
     sourceId ? origin ? incidentForm(origin) : panel("Investigation",empty("An active investigation is needed to report related exposure.")) :
     route === "recover-new" ? incidentForm(null) : `<div>${link("recover-new","Report an incident")}</div>`;
-  return `${intro("Recover","Plan containment, preserve evidence and track what your business has done.")}
+  return `${intro("Recover","Plan containment, preserve evidence and track what your business has done.")}${specialistPanel("recover")}
     <div class="stack"><p class="notice">CyberBridge provides a checklist. Use trusted providers for account restoration, incident response and financial recovery.</p>
     ${content}${panel("Incident history",incidentHistory(30))}</div>`;
 }

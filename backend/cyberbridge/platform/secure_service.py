@@ -54,10 +54,15 @@ def workspace_rules(workspace: Workspace):
     return adaptive.applicable_rules(workspace.assets, website=website, cloud=cloud)
 
 
-def recommended_order(issues: dict, evidence_ids: set[str]) -> list[str]:
-    """Apply prerequisites first, then urgency, evidence readiness and shorter work."""
+def recommended_order(issues: dict, evidence_ids: set[str], website: dict | None = None) -> list[str]:
+    """Apply prerequisites first, then urgency, evidence readiness and shorter work.
+    Only an observation of the business's own website may raise the website action. Demonstration results never do."""
     active = {key: item for key, item in issues.items() if item["status"] != "user_reported_resolved"}
-    waiting = sorted(active, key=lambda key: (PRIORITIES[active[key]["priority"]],
+    observed_high = bool(web_assessment.may_prioritize(website) and any(item["priority"] == "high" for item in website["findings"]))
+    def urgency(key):
+        rank = PRIORITIES[active[key]["priority"]]
+        return min(rank, PRIORITIES["high"]) if key == "website" and observed_high else rank
+    waiting = sorted(active, key=lambda key: (urgency(key),
                      not any(item in evidence_ids for item in active[key]["evidence_ids"]),
                      adaptive.BY_KEY[key].effort != "Short setup or team review", key))
     ordered = []
@@ -74,6 +79,17 @@ def website_assessment(workspace: Workspace, latest: Assessment | None) -> dict 
     context = {"essential": bool(website and website.importance == "essential"), "sector": workspace.profile.sector}
     answer = latest.answers.get("website") if latest else None
     return web_assessment.assess_workspace(workspace.secure.get("website_checks", []), context, answer)
+
+
+def website_guidance(assessment: dict) -> dict:
+    """Attach website-check remediation to the business's website topic with its provenance kept explicit."""
+    demo = not web_assessment.may_prioritize(assessment)
+    return {"target": assessment["target"], "provenance": "controlled_demo" if demo else "observed",
+            "label": ("From the controlled demonstration. These are practice results, not observations of your website."
+                      if demo else "Observed on your registered website."),
+            "steps": [{"check": item["check"], "remediation": item["remediation"], "owasp": [o["id"] for o in item["owasp"]]}
+                      for item in assessment["findings"][:3]],
+            "reassessment": assessment["comparison"]}
 
 
 class SecureWorkspace:
@@ -105,15 +121,17 @@ class SecureWorkspace:
             gallery.append(record)
         issues = workspace.secure.get("issues", {})
         retained = {item["id"] for item in gallery if item["status"] == "retained"}
+        website = website_assessment(workspace, latest)
         return {"questionnaire": {"version": adaptive.VERSION, "questions": groups, "answers": adaptive.ANSWERS},
                 "latest": {"answers": latest.answers, "recorded_at": latest.recorded_at} if latest else None,
                 "issues": [item | {"asset_label": asset_labels.get(item["asset_id"]),
                                     "remediation": adaptive.remediation(adaptive.BY_KEY[item["key"]], workspace.onboarding)}
+                           | ({"website_guidance": website_guidance(website)} if item["key"] == "website" and website else {})
                            for item in issues.values()],
-                "action_order": recommended_order(issues, retained),
+                "action_order": recommended_order(issues, retained, website),
                 "captures": gallery, "capture_guides": captures.CAPTURE_GUIDES, "capture_available": self.images is not None,
                 "fixture_available": self.lab is not None, "website_checks": workspace.secure.get("website_checks", []),
-                "website_assessment": website_assessment(workspace, latest),
+                "website_assessment": website,
                 "incident_options": [{"id": item.record_id, "title": item.title}
                                      for item in workspace.incidents if item.record_id in workspace.recoveries],
                 "analysis_fixture": synthetic_fixture(), "history": workspace.secure.get("history", [])}

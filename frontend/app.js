@@ -135,7 +135,7 @@ function showFixtures() {
 
 function clearWorkspace(session) {
   Object.assign(state,{session,workspace:null,setup:null,secure:null,response:null,step:0,onboarding:{},asset:null,
-    assistant:newAssistant(),assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
+    assistant:newAssistant(),specialist:{},specialistScenario:null,assessmentId:null,websiteId:null,captureId:null,menu:false,failure:"",notice:""});
 }
 
 async function loadWorkspace() {
@@ -148,6 +148,7 @@ async function loadWorkspace() {
   state.secure = secure?.secure || null;
   state.response = response?.response || null;
   state.assistant.config = assistantConfig;
+  state.specialistInfo = await request("/api/ai").catch(() => null);
 }
 
 function navigate(route) {
@@ -387,7 +388,7 @@ function secure() {
   const pages = {secure:secureAssessment,"secure-findings":secureFindings,"secure-website":secureWebsite,
     "secure-evidence":secureEvidence,"secure-history":secureHistory};
   return `${intro("Secure", "Review business practices, act on findings and record what changes.")}
-    ${secureNavigation(route)}${Object.hasOwn(pages,route) ? pages[route]() : panel("Page unavailable",empty("Choose a Secure tab to continue."))}`;
+    ${secureNavigation(route)}${specialistPanel("secure")}${Object.hasOwn(pages,route) ? pages[route]() : panel("Page unavailable",empty("Choose a Secure tab to continue."))}`;
 }
 
 function secureAssessment() {
@@ -425,7 +426,7 @@ function secureFindings() {
     ${item.remediation.dependencies.length ? `<dt>Do first</dt><dd>${esc(item.remediation.dependencies.join(", "))}</dd>` : ""}</dl>
     <div><h3>What to do</h3><ol>${item.remediation.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
     ${item.remediation.references.length ? `<p class="small">${officialLinks(item.remediation.references)}</p>` : ""}</div>
-    <div><h3>How to confirm the change</h3><p>${esc(item.remediation.confirm)}</p></div>
+    <div><h3>How to confirm the change</h3><p>${esc(item.remediation.confirm)}</p></div>${websiteGuidance(item.website_guidance)}
     <div><h3>Evidence</h3>${item.evidence_ids.length ? `<ul>${item.evidence_ids.map(id => {
       const capture = secure.captures.find(record => record.id === id);
       return `<li>${esc(capture?.label || "Screenshot")} · ${esc(labels[capture?.status] || "Unavailable")} · User-submitted</li>`;
@@ -640,6 +641,11 @@ app.addEventListener("click", event => {
     state.menu = !state.menu;
     document.querySelector(".sidebar").classList.toggle("open",state.menu);
     button.setAttribute("aria-expanded",state.menu);
+  } else if (action === "specialist-explain") {
+    runIn(button.closest(".card"),button,async () => {
+      state.specialist = {...state.specialist, [id]: await request("/api/ai/explain","POST",{module:id})};
+      render();
+    });
   } else if (action === "cognito-sign-in") {
     runIn(button.closest(".card"),button,() => auth.signIn());
   } else if (action === "download-evidence") {
@@ -728,6 +734,13 @@ app.addEventListener("submit", event => {
   if (form.dataset.assistantBusy) return;
   const data = Object.fromEntries(new FormData(form));
   runIn(form,event.submitter,async () => {
+    if (form.id === "specialist-scenario") {
+      const body = {module:data.module, mode: data.approved === "on" ? "live_synthetic" : "rule_based"};
+      if (body.mode === "live_synthetic") Object.assign(body,{request_id:requestId(), approved:true});
+      state.specialistScenario = await request("/api/ai/scenario","POST",body);
+      render();
+      return;
+    }
     if (form.id.startsWith("assistant-")) {
       await submitAssistant(form,data,event.submitter);
     } else if (form.id === "onboarding") {

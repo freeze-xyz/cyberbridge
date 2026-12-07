@@ -200,7 +200,7 @@ function browser({config, token, session = {authenticated: true, development: fa
 async function load(setup) {
   const context = browser(setup);
   vm.createContext(context.sandbox);
-  for (const name of ["auth.js", "response.js", "assistant.js", "app.js"]) {
+  for (const name of ["auth.js", "specialists.js", "response.js", "assistant.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(frontend, name), "utf8"), context.sandbox, {filename: name});
   }
   for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setImmediate(resolve));
@@ -225,14 +225,14 @@ test("after the redirect production app.js sends the bearer token, omits cookies
   context.store.set("cb-pkce", JSON.stringify({verifier: "v".repeat(64), state: "known-state", created: Date.now()}));
   context.location.search = "?code=synthetic-code&state=known-state";
   vm.createContext(context.sandbox);
-  for (const name of ["auth.js", "response.js", "assistant.js", "app.js"]) {
+  for (const name of ["auth.js", "specialists.js", "response.js", "assistant.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(frontend, name), "utf8"), context.sandbox, {filename: name});
   }
   for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
   const urls = context.requests.map(item => item.url);
   assert.deepEqual(urls.slice(0, 2), ["/config.json", `https://${SETTINGS.cognitoDomain}/oauth2/token`]);
   const api = context.requests.filter(item => item.url.startsWith("/api/"));
-  assert.deepEqual(api.map(item => item.url).sort(), ["/api/assistant", "/api/session", "/api/setup", "/api/workspace"]);
+  assert.deepEqual(api.map(item => item.url).sort(), ["/api/ai", "/api/assistant", "/api/session", "/api/setup", "/api/workspace"]);
   for (const item of api) {
     assert.equal(item.options.headers.authorization, "Bearer synthetic.access.token", item.url);
     assert.equal(item.options.credentials, "omit", item.url);
@@ -247,7 +247,7 @@ test("an invalid redirect shows a sign-in failure and never reaches the API", as
   context.store.set("cb-pkce", JSON.stringify({verifier: "v".repeat(64), state: "known-state", created: Date.now()}));
   context.location.search = "?code=synthetic-code&state=forged";
   vm.createContext(context.sandbox);
-  for (const name of ["auth.js", "response.js", "assistant.js", "app.js"]) {
+  for (const name of ["auth.js", "specialists.js", "response.js", "assistant.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(frontend, name), "utf8"), context.sandbox, {filename: name});
   }
   for (let turn = 0; turn < 40; turn += 1) await new Promise(resolve => setImmediate(resolve));
@@ -260,7 +260,7 @@ test("an expired or rejected token ends the production session and returns to si
   context.store.set("cb-pkce", JSON.stringify({verifier: "v".repeat(64), state: "known-state", created: Date.now()}));
   context.location.search = "?code=synthetic-code&state=known-state";
   vm.createContext(context.sandbox);
-  for (const name of ["auth.js", "response.js", "assistant.js", "app.js"]) {
+  for (const name of ["auth.js", "specialists.js", "response.js", "assistant.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(frontend, name), "utf8"), context.sandbox, {filename: name});
   }
   for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
@@ -272,7 +272,7 @@ test("protected images and downloads travel with the bearer token and become sho
   context.store.set("cb-pkce", JSON.stringify({verifier: "v".repeat(64), state: "known-state", created: Date.now()}));
   context.location.search = "?code=synthetic-code&state=known-state";
   vm.createContext(context.sandbox);
-  for (const name of ["auth.js", "response.js", "assistant.js", "app.js"]) {
+  for (const name of ["auth.js", "specialists.js", "response.js", "assistant.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(frontend, name), "utf8"), context.sandbox, {filename: name});
   }
   for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
@@ -312,4 +312,28 @@ test("the website assessment panel escapes every value and labels provenance and
   assert.match(html, /Not assessed: A03, A05/);
   assert.match(html, /not a penetration test/);
   assert.equal(vm.runInContext("websiteAssessment(null)", sandbox), "");
+});
+test("specialist results escape model text, keep emergency steps and label practice evidence", async () => {
+  const {sandbox} = await load({config: null, session: {authenticated: false, development: true, accounts: {}}});
+  sandbox.result = {status: "requires_review", emergency: ["Call your bank <b>now</b>"], policy: "",
+    sections: {evidence_interpretation: [{statement: "<img src=x onerror=alert(1)>", uncertainty: "limited",
+      evidence: [{source_provenance: "controlled_demo"}]}], business_impact: [], contextual_risk: [{statement: "Linked risk",
+      uncertainty: "insufficient", evidence: [{source_provenance: "self_reported"}, {source_provenance: "observed"}]}], recommendations: []}};
+  const html = vm.runInContext("specialistResult(result)", sandbox);
+  assert.doesNotMatch(html, /<img src=x|<b>now/);
+  assert.match(html, /Act now/);
+  assert.match(html, /Practice website, not your site/);
+  assert.match(html, /Self-reported, Observed/);
+  assert.match(html, /Insufficient evidence/);
+  assert.match(html, /Requires human review/);
+  assert.match(html, /Model-generated reasoning \(synthetic scenario\)/);
+  sandbox.guidance = {label: "From the controlled demonstration. These are practice results, not observations of your website.",
+    steps: [{check: "HSTS", owasp: ["A04"], remediation: "<script>x</script>"}]};
+  const box = vm.runInContext("websiteGuidance(guidance)", sandbox);
+  assert.match(box, /not observations of your website/);
+  assert.doesNotMatch(box, /<script>x/);
+  vm.runInContext('state.specialistInfo = {live_synthetic: false, modules: ["secure"], scenarios: {secure: "Fictional clinic"}}', sandbox);
+  const form = vm.runInContext("scenarioPanel()", sandbox);
+  assert.doesNotMatch(form, /name="approved"/, "no consent box while live AI is disabled");
+  assert.match(form, /Live model reasoning is not enabled/);
 });

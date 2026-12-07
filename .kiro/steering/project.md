@@ -24,6 +24,7 @@ inclusion: always
 - Validate bounded JSON at the HTTP boundary. Return sanitized errors without stack traces.
 - Tokens stay in memory. Do not use `localStorage` or `sessionStorage` for tokens. Do not log tokens.
 - Treat evidence content as untrusted. Production evidence upload stays disabled until a quarantine and validation flow exists with private encrypted storage.
+- Real workspace explanations are rule-based only. A model may receive only code-owned synthetic specialist scenarios (see `AGENTS.md`).
 - Live Bedrock stays disabled (`EnableSyntheticAi=false`). Do not invoke Bedrock, create model access or change the approved-model parameters without explicit approval. Keep tests on injected providers.
 - Grant least-privilege IAM. No wildcard actions or resources, no IAM users, no long-lived access keys.
 

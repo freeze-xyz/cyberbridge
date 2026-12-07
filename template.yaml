@@ -214,6 +214,10 @@ Resources:
           CB_AI_APPROVED_MODEL: !If [AiPilotEnabled, !Sub 'global.${AiFoundationModel}', '']
           CB_AI_INPUT_RATE: !Sub '${AiInputRate}'
           CB_AI_OUTPUT_RATE: !Sub '${AiOutputRate}'
+          # Durable, deployment-wide pilot limits enforced by the ledger before each call (not a billing cap).
+          CB_AI_MAX_OUTPUT: '512'
+          CB_AI_MAX_REQUESTS: '5'
+          CB_AI_BUDGET_MICRO_USD: '50000'
       Events:
         Workspace:
           Type: Api

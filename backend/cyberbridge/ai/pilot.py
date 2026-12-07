@@ -118,6 +118,10 @@ class Pilot:
             validate = lambda advice: image_fixture.validate(category, advice)
         else:
             raise ValueError("Choose a built-in Bedrock training exercise")
+        return self.invoke_prepared(scope, request_id, feature, request, validate)
+
+    def invoke_prepared(self, scope: BusinessScope, request_id: str, feature: str, request, validate) -> tuple[object, dict]:
+        """Shared durable path: one reservation per request ID, cumulative cap and estimate, no retry."""
         key = sha256(f"{scope.business_id}\0{request_id}".encode()).hexdigest()
         estimated = self.settings.reserve(bool(request.image_png))
         if request.max_tokens != self.settings.max_output or len(request.prompt.encode()) + len((request.system or "").encode()) > 4096:

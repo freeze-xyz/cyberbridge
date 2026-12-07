@@ -30,6 +30,7 @@ class Platform:
         from .assistant import WorkspaceAssistant
         from .response_service import ResponseWorkspace
         from .secure_service import SecureWorkspace
+        from .specialist_service import SpecialistService
 
         self.store = store
         self.repository = PersistentBusinessRepository(store)
@@ -38,6 +39,7 @@ class Platform:
         self.secure = SecureWorkspace(self, image_store, website_lab)
         self.response = ResponseWorkspace(self)
         self.assistant = WorkspaceAssistant(self, pilot)
+        self.specialists = SpecialistService(self)
 
     def scope(self, actor_id: str) -> BusinessScope | None:
         identifier(actor_id, "actor ID")

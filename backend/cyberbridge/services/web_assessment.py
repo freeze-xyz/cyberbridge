@@ -51,6 +51,21 @@ RULES = {
 }
 
 
+RULES_BY_SLUG = {"_".join("".join(ch if ch.isalnum() else " " for ch in name.lower()).split()): rule for name, rule in RULES.items()}
+# Provenance of a stored run. Only an observation of the business's own website may change business priorities.
+# No route creates "business_website_observation" yet: that requires verified site ownership and an allowlisted,
+# rate-limited probe. Controlled demonstration results stay educational.
+SOURCES = {"controlled_demo_observation": "controlled_demonstration", "business_website_observation": "business_website"}
+
+
+def target_kind(assessment: dict | None) -> str:
+    return SOURCES.get((assessment or {}).get("source"), "controlled_demonstration")
+
+
+def may_prioritize(assessment: dict | None) -> bool:
+    return target_kind(assessment) == "business_website"
+
+
 def _tailor(rule: CheckRule, check: str, context: dict) -> str:
     text = rule.remediation
     if context.get("essential"):
@@ -129,6 +144,8 @@ def assess_workspace(runs: list[dict], context: dict, self_reported: str | None)
         "run_id": latest["id"], "profile": latest["profile"], "recorded_at": latest["recorded_at"],
         "source": latest.get("source", "controlled_demo_observation"),
     }
+    result["target"] = target_kind(result)
+    result["may_prioritize"] = may_prioritize(result)
     result["comparison"] = (compare(evaluate(runs[-2]["checks"], context), result) | {
         "previous_run_id": runs[-2]["id"], "previous_profile": runs[-2]["profile"]} if len(runs) > 1 else None)
     serious = any(item["severity"] in ("high", "medium") for item in result["findings"])

@@ -68,8 +68,9 @@ class ContextTests(SyntheticWorkspace):
                                   "updates@relay.example", *record_ids, self.workspace.profile.business_id):
                     self.assertNotIn(forbidden, sent)
                 payload = json.loads(request.prompt)
-                self.assertEqual({"signals", "sections", "fields", "business"}, set(payload))
+                self.assertEqual({"signals", "sections", "fields", "business", "facts"}, set(payload))
                 self.assertEqual({"sector", "essential_assets"}, set(payload["business"]))
+                self.assertTrue(all(code in specialists.FACT_CODES for codes in payload["facts"].values() for code in codes))
                 self.assertIsNone(request.image_png)
     def test_context_is_scoped_to_the_authorized_workspace(self):
         other = self.platform.current(self.other)
@@ -146,8 +147,12 @@ class BoundaryTests(unittest.TestCase):
         modules = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
         modules |= {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
         self.assertFalse({name for name in modules if name.split(".")[0] in ("boto3", "botocore", "urllib", "http", "socket")})
-        for path in (ROOT / "backend/cyberbridge/platform").glob("*.py"):
-            self.assertNotIn("orchestrator", path.read_text(encoding="utf-8"), f"{path.name} must not route live specialists yet")
+        users = [path.name for path in (ROOT / "backend/cyberbridge/platform").glob("*.py")
+                 if "orchestrator" in path.read_text(encoding="utf-8")]
+        self.assertEqual(["specialist_service.py"], users, "only the specialist routes may reach the orchestrator")
+        routes = (ROOT / "backend/cyberbridge/platform/specialist_service.py").read_text(encoding="utf-8")
+        self.assertNotIn("orchestrator.run(", routes, "workspace routes never call an injected provider directly")
+        self.assertIn("orchestrator.explain(orchestrator.business_context(", routes)
     def test_live_ai_stays_disabled_without_explicit_approval(self):
         with patch.dict(os.environ, {"CB_LIVE_AI": "false"}, clear=True):
             self.assertIsNone(PilotSettings.approved())

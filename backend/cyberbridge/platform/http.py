@@ -108,6 +108,12 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
     if actor is None:
         return Response(401, {"error": "Sign in to open a business workspace"})
     try:
+        if (method, path) == ("GET", "/api/ai"):
+            return Response(200, platform.specialists.status())
+        if (method, path) == ("POST", "/api/ai/explain"):
+            return Response(200, platform.specialists.explain(actor, data))
+        if (method, path) == ("POST", "/api/ai/scenario"):
+            return Response(200, platform.specialists.scenario(actor, data))
         if (method, path) == ("GET", "/api/assistant"):
             return Response(200, platform.assistant.status())
         if (method, path) == ("POST", "/api/assistant"):
