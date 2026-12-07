@@ -21,3 +21,21 @@ Nothing new is stored, so snapshots remain rollback-safe. Fixture observations n
 - **Routes:** `GET /api/ai`, `POST /api/ai/explain` (the caller's workspace, rule-based only) and `POST /api/ai/scenario` (code-owned synthetic scenarios). A live scenario call needs `EnableSyntheticAi`, `approved: true` and a request ID. It goes through `Pilot.invoke_prepared`, the same durable ledger as the training exercises.
 - **Limits:** the ledger enforces 5 attempts and an estimated USD 0.05 per deployment. It reserves each attempt before the call, makes one attempt per request ID, has no retries and stops after a token-envelope breach. Recover emergency instructions are code-owned and shown unchanged next to model output.
 - **Pricing:** the AWS Price List shows Claude Haiku 4.5, global on-demand from ap-southeast-5, at USD 1.00 per million input tokens and USD 5.00 per million output tokens. With 4,096 input and 512 output tokens reserved, one attempt reserves USD 0.006656.
+## First live Bedrock inference (competition evidence)
+On 2026-12-07 an invited tester ran the built-in fictional account-exposure scenario once on the deployed application. This is a synthetic demonstration, not a real business outcome. No workspace data, identifiers or personal information were sent. The deployed backend and frontend are commit `7afc52c`.
+
+| Evidence | Value | Source |
+|---|---|---|
+| Model and inference profile | Claude Haiku 4.5, `global.anthropic.claude-haiku-4-5-20251001-v1:0`, called from ap-southeast-5 | Lambda configuration, UI |
+| Bedrock invocations | 1, with no client or server errors | CloudWatch `AWS/Bedrock` for that ModelId |
+| Input and output tokens | 380 and 392 | Pilot ledger, CloudWatch `InputTokenCount`/`OutputTokenCount`, UI |
+| Estimated cost | 380 × USD 1/M + 392 × USD 5/M = USD 0.002340 (estimate, not a bill) | Ledger `estimated` = 2340 micro-USD |
+| Latency | 2,639 ms measured by the application around the call. Bedrock `InvocationLatency` was 2,478 ms and the Lambda invocation took 2,921 ms. | Ledger, CloudWatch, Lambda REPORT |
+| Validation | Ledger status `validated`: schema, evidence aliases and content safety passed, with no fallback | Ledger |
+| Reasoning added beyond rules | 6 new statements, 3 linking several evidence items | UI difference panel |
+| Remaining allowance | 4 of 5 attempts. USD 0.006656 reserved estimate replaced by the USD 0.002340 actual estimate. | Ledger revision 2 |
+
+Capture the UI comparison (rule-based baseline and Bedrock reasoning) as a screenshot for the presentation. The ledger stores counters only, not model text.
+
+## Known issues for the next phase
+- **Optional extra asset during onboarding (validation and usability bug).** Onboarding step 3 has an optional "Extra asset name" and "Extra asset type". Filling in only one of them sends an incomplete asset, so the whole onboarding submission is rejected. Name only gives "Choose a supported asset type". Type only gives "label must be nonblank printable text of up to 120 characters", an internal field name. Both fields together work. Fix: in the browser, send the asset only when both are filled and otherwise show a field-level message, and make the server message user-friendly. Add frontend and API tests for name only, type only, both, and neither.
