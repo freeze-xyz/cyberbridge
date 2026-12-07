@@ -32,8 +32,8 @@ receptionist flow only when the chat API is absent (404).
 |---|---|---|
 | `EnableSyntheticAi` / `AiFoundationModel` | `true` / `anthropic.claude-haiku-4-5-20251001-v1:0` (global profile) | unchanged |
 | `EnableConversationAi` | `false` | `true` |
-| `AiMaxRequests` / `AiBudgetMicroUsd` | `100` / `1000000` | unchanged |
-| `AiMaxPerWorkspace` | `3` | `8` (four AI turns per guest) |
+| `AiMaxRequests` / `AiBudgetMicroUsd` | `100` / `1000000` | proposed `400` / `5000000` (code and template ceilings) |
+| `AiMaxPerWorkspace` | `8` | proposed `0` (no per-workspace cap; the global caps still bind) |
 | Model calls per turn, retries | 2, none | unchanged |
 
 Disclosure for the UI and pitch: inputs must be fictional; the Haiku 4.5 global inference profile may process a request
@@ -66,7 +66,10 @@ ai = {available: bool,
       calls_per_turn: 2, consent_required: true}
 limits = {message_chars: 1200, turns: 10, artifacts: 3, ttl_seconds: 28800}
 
-Conversation = {conversation_id, locale, created_at, expires_at, turns: [Turn], cards: [Card],
+Status additions: focus_options: ["secure","verify","recover"], capabilities: {available: [string], unavailable: [string]}
+Create body: {locale?, focus?: "secure"|"verify"|"recover"}   // focus guides the model; all tools stay available
+
+Conversation = {conversation_id, locale, focus, created_at, expires_at, turns: [Turn], cards: [Card],
                 limits: {turns_remaining}}
 
 TurnRequest = {request_id: 32 lowercase hex (idempotency key), message: 1..1200 chars, locale?: "en"|"ms",
@@ -88,7 +91,12 @@ Turn = {turn_id, request_id, created_at, locale,
         handles: [{handle: "a1", kind}],
         redactions: {link?, email?, phone?, id_number?, number?, secret?: count},
         validation: null | {passed: true} | {passed: false, rule: "length" | "control_characters" | "link" | "contact_or_markup"
-                    | "long_number" | "guarantee" | "action_claim" | "verification_claim" | "invalid_request"},  // code only
+                    | "long_number" | "guarantee" | "action_claim" | "verification_claim" | "unbacked_proposal" | "invalid_request"},
+        next_action: null | string,        // the single most important next step (AI or rule-based); also first line of the text
+        follow_up: null | {question: string | null, options: [string] (max 3, each max 80 chars)},  // tap to fill the composer
+        focus: null | "secure" | "verify" | "recover",
+        // reason adds "ledger_busy" (shared ledger contention, rule-based fallback)
+        // triage_incident data adds reported: {exposures, symptoms} and, when a model assumption was dropped, adjusted: [string]
         usage: null | {model_calls, input_tokens, output_tokens, estimated_usd},
         requires_review: true, verification_status: null}
 TextBlock = {type: "text", text, provenance: "ai_generated" | "rule_based"}
@@ -164,8 +172,10 @@ Applies when `EnableConversationAi=true` is approved:
 
 - At most 2 model calls per turn (one tool round, then the answer), no automatic retry, Bedrock read timeout 9 s,
   Lambda timeout 25 s.
-- Each call is one ledger attempt. Existing global caps stay at 100 attempts and USD 1 (estimated). The per-workspace
-  cap is `AiMaxPerWorkspace` (0 to 100). Production currently has 3, which is one full turn plus one call per guest.
+- Each call is one ledger attempt. Code and template ceilings are 400 attempts and USD 5 (estimated). The per-workspace
+  cap is `AiMaxPerWorkspace` (0 to 400; 0 means none). The ledger is never reset; counts so far stay in force.
+- Many visitors reserving at the same moment can exhaust the ledger's four optimistic retries. That turn then falls back
+  to rules with `reason: "ledger_busy"`; no attempt is lost or double-counted.
 - The ledger reserves 8,192 input tokens plus 512 output tokens per call, 10,752 micro-USD at the configured
   USD 1 / USD 5 per million rates. A reservation counts against the USD 1 budget even when the call uses less, so the
   budget allows about 92 more calls (one earlier attempt already holds 6,656 micro-USD), below the 100-attempt cap.

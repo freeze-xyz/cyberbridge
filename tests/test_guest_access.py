@@ -186,7 +186,7 @@ class GuestBedrockTests(unittest.TestCase):
         self.assertEqual(len(calls), allowance["attempts_used"], "refused attempts are never sent to the model")
     def test_per_workspace_setting_is_bounded_and_off_by_default(self):
         self.assertEqual(0, PilotSettings().per_workspace)
-        for bad in (-1, 101, "2"):
+        for bad in (-1, 401, "2"):
             with self.assertRaises(Exception):
                 PilotSettings(per_workspace=bad)
 if __name__ == "__main__":

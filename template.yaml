@@ -31,19 +31,19 @@ Parameters:
     Type: Number
     Default: 5
     MinValue: 1
-    MaxValue: 100
+    MaxValue: 400
     Description: Cumulative live attempts across all users and features, counted in the retained ledger (failed attempts count).
   AiBudgetMicroUsd:
     Type: Number
     Default: 50000
     MinValue: 1
-    MaxValue: 1000000
-    Description: Cumulative estimated inference cap in millionths of a USD (1000000 = USD 1). An application limit, not an AWS billing cap.
+    MaxValue: 5000000
+    Description: Cumulative estimated inference cap in millionths of a USD (1000000 = USD 1, maximum USD 5). An application limit, not an AWS billing cap.
   AiMaxPerWorkspace:
     Type: Number
     Default: 0
     MinValue: 0
-    MaxValue: 100
+    MaxValue: 400
     Description: Live attempts allowed per workspace (0 = no per-workspace cap). Counted in the same retained ledger.
   EnableConversationAi:
     Type: String
