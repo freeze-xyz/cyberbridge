@@ -46,7 +46,7 @@ const assistantCategories = {
 };
 
 function newAssistant() {
-  return {locale:"en",turns:[],last:"auto",category:"mfa",screenshot:null,captureResult:null,config:null,pending:false,expanded:false};
+  return {locale:"en",turns:[],last:"auto",category:"mfa",screenshot:null,captureResult:null,config:null,pending:false};
 }
 
 function assistantUsage(usage,t) {
@@ -54,22 +54,20 @@ function assistantUsage(usage,t) {
     · ${usage.input_tokens} in / ${usage.output_tokens} out</p>` : "";
 }
 
-function assistantReply({question,reply,locale}, arrived = false) {
+function assistantReply({question,reply,locale}) {
   const t = assistantText[locale];
   const source = reply.mode === "live_synthetic" ? "Bedrock · Claude" : t.offline;
   const facts = reply.facts.map(fact => `<li>${tag(t[fact.provenance])}
     ${fact.link ? `<a href="#${esc(fact.link)}">${esc(fact.text)}</a>` : esc(fact.text)}</li>`).join("");
-  return `<article class="assistant-turn stack${arrived ? " assistant-arrived" : ""}" lang="${locale}">
-    ${question ? `<div class="assistant-question"><strong>${t.question}</strong><p>${esc(question)}</p></div>` : ""}
-    <div class="assistant-bubble stack">
-    <div class="assistant-answer-source inline">${tile("assist")}${tag(source,true)}${reply.route ? tag(assistantRoutes[reply.route]) : ""}</div>
+  return `<article class="assistant-turn stack conversation-exchange" lang="${locale}">
+    ${question ? `<p class="assistant-question"><strong>${t.question}</strong> · ${esc(question)}</p>` : ""}
+    <div class="assistant-answer-heading"><span class="conversation-symbol" aria-hidden="true">${icon("shield")}</span><div class="inline">${tag(source,true)}${reply.route ? tag(assistantRoutes[reply.route]) : ""}</div></div>
     ${reply.messages.map(message => `<p>${esc(message)}</p>`).join("")}
     ${facts ? `<div><h3>${t.evidence}</h3><ul class="assistant-list">${facts}</ul></div>` : ""}
     ${reply.steps.length ? `<div><h3>${t.steps} ${tag(t[reply.step_provenance])}</h3>
     <ol class="assistant-list">${reply.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol></div>` : ""}
     ${reply.uncertainty ? `<p class="small muted">${esc(reply.uncertainty)}</p>` : ""}${assistantUsage(reply.usage,t)}
     ${reply.link ? `<p><a href="#${esc(reply.link)}">${t.open} ${assistantRoutes[reply.route]}</a> · <a href="#actions">Action Center</a></p>` : ""}
-    </div>
   </article>`;
 }
 
@@ -82,20 +80,8 @@ function assistantResult(result,t) {
     ${result.link ? `<a href="#${esc(result.link)}">${t.open} Secure</a>` : ""}</div>`;
 }
 
-function assistantLayoutLabel(expanded) {
-  return expanded ? tr("Fit conversation","Muatkan perbualan") : tr("Expand conversation","Besarkan perbualan");
-}
-
-function toggleAssistantLayout(button) {
-  const expanded = !state.assistant.expanded;
-  state.assistant.expanded = expanded;
-  button.closest(".assistant-page").classList.toggle("assistant-expanded",expanded);
-  button.setAttribute("aria-expanded",expanded);
-  button.innerHTML = `${icon(expanded ? "contract" : "expand")}<span>${assistantLayoutLabel(expanded)}</span>`;
-}
-
-function assistantPage(route, arrived = false) {
-  const {locale,category,screenshot,captureResult,config,expanded} = state.assistant;
+function assistantPage(route) {
+  const {locale,category,screenshot,captureResult,config} = state.assistant;
   const t = assistantText[locale];
   const live = config?.live_synthetic === true;
   const capture = /^assistant-capture-(image-[0-9a-f]{32})$/.exec(route)?.[1];
@@ -107,28 +93,21 @@ function assistantPage(route, arrived = false) {
   const categories = Object.entries(assistantCategories).map(([key,label]) =>
     `<option value="${key}"${key === category ? " selected" : ""}>${label[locale === "ms" ? 1 : 0]}</option>`).join("");
   const image = `<img data-assistant-fixture data-category="${category}"${production ? "" : ` src="/api/assistant/fixture/${category}"`} width="400" height="132" alt="${t.category}">`;
-  return `<div class="assistant-page stack${expanded ? " assistant-expanded" : ""}" lang="${locale}">${serviceIntro(t.title,t.intro,"assist")}
-    ${assistantNavigation("assistant")}
+  return `<div class="assistant-page stack" lang="${locale}">${intro(t.title,t.intro)}
     <div class="assistant-bar inline"><div class="inline">${tag(t.offline,true)}${tag(live ? t.live : t.disabled,live)}</div>
     <label class="inline">Language / Bahasa<select name="assistant-locale"><option value="en"${locale === "en" ? " selected" : ""}>English</option>
       <option value="ms"${locale === "ms" ? " selected" : ""}>Bahasa Malaysia</option></select></label></div>
     <p class="notice">${t.privacy}</p>
     <div class="assistant-columns">
-      <section class="card assistant-conversation" id="assistant-conversation" aria-labelledby="assistant-conversation-title">
-      <header class="assistant-conversation-header">
-        <div class="inline">${tile("assist")}<h2 id="assistant-conversation-title">${t.ask}</h2></div>
-        <button type="button" class="button secondary compact assistant-layout-button" data-event="assistant-layout"
-          aria-expanded="${expanded}" aria-controls="assistant-conversation">
-          ${icon(expanded ? "contract" : "expand")}<span>${assistantLayoutLabel(expanded)}</span></button>
-      </header>
-      <div role="log" aria-live="polite" aria-label="${tr("Workspace conversation","Perbualan ruang kerja")}" class="assistant-log stack">
-      ${turns.length ? turns.map((turn,index) => assistantReply(turn,arrived && index === turns.length - 1)).join("") : empty(t.starter)}</div>
+      <section class="card stack conversation-card"><h2>${t.ask}</h2>
+      ${!caseId && !turns.length ? editorialConversation(locale) : ""}
+      <div role="log" aria-live="polite" class="stack">${turns.length ? turns.map(assistantReply).join("") : empty(t.starter)}</div>
       <form id="assistant-ask" class="stack"${caseId ? ` data-case="${caseId}"` : ""}>
-        <label class="field">${t.question}<textarea name="question" maxlength="1200" rows="3" autocomplete="off" placeholder="${t.placeholder}" required>${caseId && !turns.length ? t.caseQuestion : ""}</textarea></label>
+        <label class="field">${t.question}<textarea name="question" maxlength="1200" rows="3" placeholder="${t.placeholder}" required>${caseId && !turns.length ? t.caseQuestion : ""}</textarea></label>
         ${caseId ? "" : `<div class="two-col"><label class="field">${t.specialist}<select name="focus"><option value="auto">${t.auto}</option>${specialties}</select></label>
         <label class="field">${t.asset}<select name="asset_id"><option value="">${t.all}</option>${assetOptions}</select></label></div>`}
-        ${errorBox()}<p class="small muted assistant-progress" role="status" data-assistant-pending></p>
-        <div class="inline"><button class="button" type="submit">${t.send}${icon("arrow")}</button>
+        ${errorBox()}<p class="small muted" role="status" data-assistant-pending></p>
+        <div class="inline"><button class="button" type="submit">${t.send}</button>
         ${turns.length ? `<button class="button secondary compact" type="button" data-event="assistant-reset">${t.reset}</button>` : ""}</div>
       </form></section>
       <div class="stack"><section class="card stack"><h2>${t.screenshot}</h2>
@@ -146,8 +125,7 @@ function assistantPage(route, arrived = false) {
           ${approval}${errorBox()}<p class="small muted" role="status" data-assistant-pending></p>
           <div><button class="button" type="submit">${t.run}</button></div></form>` : ""}
       </div>
-    </div>
-    ${scenarioPanel()}
+    </div>${scenarioPanel()}
   </div>`;
 }
 
@@ -193,7 +171,7 @@ async function submitAssistant(form,data,button) {
       assistant.screenshot = result;
     }
     if (path() === start) {
-      render(false,textRequest);
+      render();
       document.querySelector(textRequest ? "#assistant-ask textarea" : "#assistant-image select")?.focus({preventScroll:true});
     }
   } catch (error) {
@@ -211,6 +189,11 @@ async function submitAssistant(form,data,button) {
 }
 
 function changeAssistant(field) {
+  if (field.name === "assistant-locale") {
+    state.assistant.locale = field.value;
+    render();
+    document.querySelector("[name=assistant-locale]")?.focus();
+  }
   if (field.form?.id === "assistant-image" && field.name === "category") {
     state.assistant.category = field.value;
     state.assistant.screenshot = null;
