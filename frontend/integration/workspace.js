@@ -2,17 +2,16 @@ import {articleList,connectionList,language,priorityList,submitFeature,tr} from 
 import {receptionPage,submitReception} from "./receptionist.js";
 import {knowledgePage,loadKnowledge,searchKnowledge} from "./knowledge.js";
 import {reportPage,generateReport} from "./reports.js";
+import {mountConversation} from "./conversation.js";
 
-const stylesheet = document.createElement("link");
-stylesheet.rel = "stylesheet";
-stylesheet.href = "/integration/workspace.css";
-document.head.append(stylesheet);
+for (const href of ["/integration/workspace.css","/integration/conversation.css"]) {
+  const stylesheet = document.createElement("link");
+  stylesheet.rel = "stylesheet";
+  stylesheet.href = href;
+  document.head.append(stylesheet);
+}
 
-const additions = [
-  ["assistant-receptionist",() => tr("Receptionist","Penyambut tetamu"),"assist"],
-  ["knowledge",() => tr("Knowledge library","Pustaka pengetahuan"),"assets"],
-  ["reports",() => tr("Security reports","Laporan keselamatan"),"actions"],
-];
+const extensionPages = ["assistant-receptionist","knowledge","reports"];
 const handlers = {receptionist:submitReception,knowledge:searchKnowledge,report:generateReport};
 
 // The archive sends the older synthetic scenario field. The selected value,
@@ -37,23 +36,15 @@ let scenarioRefresh;
 
 function mount() {
   if (!state.session?.authenticated || !state.workspace) return;
-  const nav = app.querySelector(".sidebar-nav");
-  const main = app.querySelector("#main-content");
-  if (!nav || !main || nav.querySelector("[data-cb-link]")) return;
+  const main = app.querySelector(".app-shell #main-content");
+  if (!main) return;
   const route = path();
-  const section = route.startsWith("knowledge-") ? "knowledge" : route;
-  const extension = additions.some(([key]) => key === section);
-  if (extension) nav.querySelector('[aria-current="page"]')?.removeAttribute("aria-current");
-  for (const [key,label,graphic] of additions) {
-    const anchor = document.createElement("a");
-    anchor.href = "#" + key;
-    anchor.dataset.cbLink = key;
-    anchor.innerHTML = icon(graphic);
-    anchor.append(label());
-    if (section === key) anchor.setAttribute("aria-current","page");
-    nav.append(anchor);
+  if (route === "conversation") {
+    mountConversation(main);
+    return;
   }
-  if (extension) {
+  const section = route.startsWith("knowledge-") ? "knowledge" : route;
+  if (extensionPages.includes(section)) {
     main.classList.add("cb-workspace");
     main.lang = language();
     main.innerHTML = section === "assistant-receptionist" ? receptionPage() :
