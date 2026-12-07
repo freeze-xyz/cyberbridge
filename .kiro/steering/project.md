@@ -20,9 +20,10 @@ inclusion: always
 
 ## Security rules
 - Obtain the actor only from the verified Cognito access-token claims that API Gateway supplies. Obtain the business from membership in DynamoDB. Never accept an actor or business from a client request, header or body.
+- Guest access (`EnableGuestAccess`, default `false`) is the only exception to the Cognito rule. `/api/guest/*` resolves the actor from a server-issued random guest token whose SHA-256 hash and 8-hour expiry are stored in DynamoDB, and the business from that actor's membership. Guests get a fictional workspace each, never see member records and stay under the hourly session cap and the per-workspace and global Bedrock caps. See `docs/aws-beta.md`.
 - Keep every read and write scoped to the caller's business at both the application and transaction layers. Preserve the membership and revision checks.
 - Validate bounded JSON at the HTTP boundary. Return sanitized errors without stack traces.
-- Tokens stay in memory. Do not use `localStorage` or `sessionStorage` for tokens. Do not log tokens.
+- Cognito tokens stay in memory. Do not use `localStorage` or `sessionStorage` for them. The only exception is the guest token, kept per tab in `sessionStorage` (`cb-guest`) so a reload keeps the guest workspace. Never log any token.
 - Treat evidence content as untrusted. Production evidence upload stays disabled until a quarantine and validation flow exists with private encrypted storage.
 - Real workspace explanations are rule-based only. A model may receive only code-owned synthetic specialist scenarios (see `AGENTS.md`).
 - Live Bedrock stays disabled (`EnableSyntheticAi=false`). Do not invoke Bedrock, create model access or change the approved-model parameters without explicit approval. Keep tests on injected providers.

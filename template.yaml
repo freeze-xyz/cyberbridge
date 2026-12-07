@@ -39,6 +39,23 @@ Parameters:
     MinValue: 1
     MaxValue: 1000000
     Description: Cumulative estimated inference cap in millionths of a USD (1000000 = USD 1). An application limit, not an AWS billing cap.
+  AiMaxPerWorkspace:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 100
+    Description: Live attempts allowed per workspace (0 = no per-workspace cap). Counted in the same retained ledger.
+  EnableGuestAccess:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Let visitors use an isolated guest workspace without signing in. Cognito sign-in stays available.
+  GuestSessionsPerHour:
+    Type: Number
+    Default: 60
+    MinValue: 1
+    MaxValue: 1000
+    Description: Maximum new guest sessions per hour across the deployment.
 Conditions:
   HasSiteDomain: !Not [!Equals [!Ref SiteDomain, '']]
   AiPilotEnabled: !And
@@ -230,6 +247,9 @@ Resources:
           CB_AI_MAX_OUTPUT: '512'
           CB_AI_MAX_REQUESTS: !Sub '${AiMaxRequests}'
           CB_AI_BUDGET_MICRO_USD: !Sub '${AiBudgetMicroUsd}'
+          CB_AI_MAX_PER_WORKSPACE: !Sub '${AiMaxPerWorkspace}'
+          CB_GUEST_ACCESS: !Ref EnableGuestAccess
+          CB_GUEST_SESSIONS_PER_HOUR: !Sub '${GuestSessionsPerHour}'
       Events:
         Workspace:
           Type: Api
@@ -237,6 +257,16 @@ Resources:
             RestApiId: !Ref BetaApi
             Path: /api/{proxy+}
             Method: ANY
+        Guest:
+          # Public route for guest sessions. The Lambda authenticates the guest token itself and
+          # returns 404 unless EnableGuestAccess is true. Cognito-authorized routes are unchanged.
+          Type: Api
+          Properties:
+            RestApiId: !Ref BetaApi
+            Path: /api/guest/{proxy+}
+            Method: ANY
+            Auth:
+              Authorizer: NONE
   PlatformLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:

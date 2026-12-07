@@ -1,4 +1,4 @@
-"""Production API Gateway v2 transport with no development identity path."""
+"""Production API Gateway transport: Cognito-authorized routes plus the optional guest route. No development identity path."""
 
 import base64
 from collections.abc import Mapping
@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 from ..config import PRIMARY_REGION
+from . import guest
 from .dynamo_store import DynamoStore
 from .http import HTTPError, MAX_BODY, SECURITY_HEADERS, Response, dispatch, parse_body, respond_error
 from .service import Platform
@@ -78,10 +79,73 @@ def _content_type(event: Mapping) -> str:
     for name, value in _object(event.get("headers")).items():
         if isinstance(name, str) and name.lower() == "content-type" and isinstance(value, str):
             return value
-    return ""@lru_cache(maxsize=1)
+    return ""
+
+
+def _header(event: Mapping, wanted: str) -> object:
+    for name, value in _object(event.get("headers")).items():
+        if isinstance(name, str) and name.lower() == wanted:
+            return value
+    return None
+
+
+@lru_cache(maxsize=1)
 def _production_platform(table: str) -> Platform:
     import boto3
     return Platform(DynamoStore(boto3.client("dynamodb", region_name=PRIMARY_REGION), table))
+
+
+GUEST_RESOURCE = "/api/guest/{proxy+}"
+
+
+def _guest_settings() -> tuple[bool, int]:
+    enabled = os.environ.get("CB_GUEST_ACCESS") == "true"
+    try:
+        per_hour = int(os.environ.get("CB_GUEST_SESSIONS_PER_HOUR", "60"))
+    except ValueError:
+        per_hour = 0
+    return enabled and 1 <= per_hour <= 1000, per_hour
+
+
+def _guest(event: Mapping, table: str) -> Response:
+    """Public guest route. API Gateway applies no authorizer here, so this function authenticates the guest token."""
+    enabled, per_hour = _guest_settings()
+    path, method = _request_line(event)
+    if not enabled or not isinstance(path, str) or not path.startswith("/api/guest/") or len(path) > 170:
+        return Response(404, {"error": "This feature is unavailable"})
+    inner = "/api/" + path.removeprefix("/api/guest/")
+    if inner.startswith(("/api/dev/", "/api/guest/")):
+        return Response(404, {"error": "This feature is unavailable"})
+    data = _body(event, method)  # Size and JSON checks run before any storage access.
+    platform = _production_platform(table)
+    if (method, inner) == ("POST", "/api/session"):
+        return Response(200, guest.start(platform, per_hour))
+    actor = guest.actor_for(platform, _header(event, guest.HEADER))
+    if actor is None:
+        return Response(401, {"error": "The guest session has ended. Reload to start a new one."})
+    if (method, inner) == ("GET", "/api/session"):
+        return Response(200, {"authenticated": True, "development": False, "guest": True})
+    return dispatch(platform, actor, method, inner, data)
+
+
+def _body(event: Mapping, method: object) -> dict | None:
+    if method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    body = event.get("body") or ""
+    if not isinstance(body, str):
+        raise HTTPError(400, "Invalid request body")
+    if event.get("isBase64Encoded") is True:
+        if len(body) > 4 * ((MAX_BODY + 2) // 3):
+            raise HTTPError(413, "Request is too large")
+        try:
+            content = base64.b64decode(body, validate=True)
+        except ValueError:
+            raise HTTPError(400, "Invalid request body") from None
+    else:
+        if len(body) > MAX_BODY:
+            raise HTTPError(413, "Request is too large")
+        content = body.encode("utf-8")
+    return parse_body(content, _content_type(event))
 
 
 def _handle(event: Mapping) -> Response:
@@ -89,31 +153,17 @@ def _handle(event: Mapping) -> Response:
     if config is None:
         return Response(503, {"error": "Business API is unavailable"})
     issuer, audience, scope, table = config
+    if event.get("resource") == GUEST_RESOURCE:
+        return _guest(event, table)
     actor = identity(event, issuer, audience, scope)
     if actor is None:
         return Response(401, {"error": "A valid workspace identity is required"})
     path, method = _request_line(event)
-    if not isinstance(path, str) or len(path) > 160 or path.startswith("/api/dev/"):
+    if not isinstance(path, str) or len(path) > 160 or path.startswith(("/api/dev/", "/api/guest/")):
         return Response(404, {"error": "This feature is unavailable"})
     if (method, path) == ("GET", "/api/session"):
         return Response(200, {"authenticated": True, "development": False})
-    data = None
-    if method in ("POST", "PUT", "PATCH", "DELETE"):
-        body = event.get("body") or ""
-        if not isinstance(body, str):
-            raise HTTPError(400, "Invalid request body")
-        if event.get("isBase64Encoded") is True:
-            if len(body) > 4 * ((MAX_BODY + 2) // 3):
-                raise HTTPError(413, "Request is too large")
-            try:
-                content = base64.b64decode(body, validate=True)
-            except ValueError:
-                raise HTTPError(400, "Invalid request body") from None
-        else:
-            if len(body) > MAX_BODY:
-                raise HTTPError(413, "Request is too large")
-            content = body.encode("utf-8")
-        data = parse_body(content, _content_type(event))
+    data = _body(event, method)  # Size and JSON checks run before any storage access.
     return dispatch(_production_platform(table), actor, method, path, data)
 
 

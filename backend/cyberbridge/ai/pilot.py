@@ -24,6 +24,11 @@ IMAGE_INPUT_RESERVE = 6144
 _MODEL_ID = re.compile(r"global\.[a-z0-9][a-z0-9.:-]{1,160}", re.ASCII)
 
 
+def scope_tag(scope: BusinessScope) -> str:
+    """Short, non-reversible workspace tag stored on ledger records for the per-workspace cap."""
+    return sha256(f"workspace\0{scope.business_id}".encode()).hexdigest()[:16]
+
+
 class PilotLimit(RuntimeError):
     """A request exceeded the shared synthetic pilot allocation."""
 
@@ -42,10 +47,13 @@ class PilotSettings:
     read_timeout: int = 9
     input_rate: int = 1
     output_rate: int = 5
+    per_workspace: int = 0  # 0 = no per-workspace cap (only the deployment-wide caps apply).
 
     def __post_init__(self) -> None:
         if not isinstance(self.model, str) or not _MODEL_ID.fullmatch(self.model):
             raise ConfigurationError("The pilot requires a global Bedrock Runtime inference profile ID")
+        if type(self.per_workspace) is not int or not 0 <= self.per_workspace <= MAX_DEPLOYMENT_LIMIT:
+            raise ConfigurationError("The per-workspace attempt cap must be between 0 and the deployment ceiling")
         bounds = ((self.max_output, 64, 512), (self.requests, 1, MAX_DEPLOYMENT_LIMIT), (self.budget, 1, MAX_ESTIMATE_LIMIT),
                   (self.connect_timeout, 1, 5), (self.read_timeout, 2, 15), (self.input_rate, 1, 100), (self.output_rate, 1, 100))
         if any(type(value) is not int or not low <= value <= high for value, low, high in bounds):
@@ -71,7 +79,8 @@ class PilotSettings:
             return cls(model=model, max_output=int(env.get("CB_AI_MAX_OUTPUT", "256")),
                        requests=int(env.get("CB_AI_MAX_REQUESTS", "5")), budget=int(env.get("CB_AI_BUDGET_MICRO_USD", "50000")),
                        connect_timeout=int(env.get("CB_AI_CONNECT_TIMEOUT", "3")), read_timeout=int(env.get("CB_AI_READ_TIMEOUT", "9")),
-                       input_rate=int(env.get("CB_AI_INPUT_RATE", "1")), output_rate=int(env.get("CB_AI_OUTPUT_RATE", "5")))
+                       input_rate=int(env.get("CB_AI_INPUT_RATE", "1")), output_rate=int(env.get("CB_AI_OUTPUT_RATE", "5")),
+                       per_workspace=int(env.get("CB_AI_MAX_PER_WORKSPACE", "0")))
         except ValueError as error:
             if isinstance(error, ConfigurationError):
                 raise
@@ -118,9 +127,14 @@ class Pilot:
         attempts = self.ledger.read_ai_ledger(scope)
         reserved = sum(max(item["reserved"], item.get("estimated") or 0) for item in attempts.values())
         stopped = any(item["status"] == "token_envelope" for item in attempts.values())
-        return {"attempts_used": len(attempts), "attempts_limit": self.settings.requests,
-                "attempts_remaining": 0 if stopped else max(0, self.settings.requests - len(attempts)),
-                "reserved_micro_usd": reserved, "budget_micro_usd": self.settings.budget, "stopped": stopped}
+        remaining = 0 if stopped else max(0, self.settings.requests - len(attempts))
+        result = {"attempts_used": len(attempts), "attempts_limit": self.settings.requests, "attempts_remaining": remaining,
+                  "reserved_micro_usd": reserved, "budget_micro_usd": self.settings.budget, "stopped": stopped}
+        if self.settings.per_workspace:
+            used = sum(item.get("scope") == scope_tag(scope) for item in attempts.values())
+            result |= {"workspace_limit": self.settings.per_workspace,
+                       "workspace_remaining": min(remaining, max(0, self.settings.per_workspace - used))}
+        return result
 
     def invoke(self, scope: BusinessScope, request_id: str, feature: str, *, category: str | None = None) -> tuple[object, dict]:
         if feature in guidance.ROUTES and category is None:
@@ -136,6 +150,7 @@ class Pilot:
     def invoke_prepared(self, scope: BusinessScope, request_id: str, feature: str, request, validate) -> tuple[object, dict]:
         """Shared durable path: one reservation per request ID, cumulative cap and estimate, no retry."""
         key = sha256(f"{scope.business_id}\0{request_id}".encode()).hexdigest()
+        tag = scope_tag(scope)
         estimated = self.settings.reserve(bool(request.image_png))
         if request.max_tokens != self.settings.max_output or len(request.prompt.encode()) + len((request.system or "").encode()) > 4096:
             raise ValueError("The synthetic request exceeds the pilot envelope")
@@ -148,7 +163,9 @@ class Pilot:
             if (len(attempts) >= self.settings.requests
                     or sum(max(item["reserved"], item.get("estimated") or 0) for item in attempts.values()) + estimated > self.settings.budget):
                 raise PilotLimit("The shared synthetic pilot request or estimated budget limit has been reached.")
-            return attempts | {key: {"feature": feature, "reserved": estimated, "status": "reserved"}}
+            if self.settings.per_workspace and sum(item.get("scope") == tag for item in attempts.values()) >= self.settings.per_workspace:
+                raise PilotLimit("This workspace has used its live demonstration attempts.")
+            return attempts | {key: {"feature": feature, "reserved": estimated, "status": "reserved", "scope": tag}}
 
         self.ledger.mutate_ai_ledger(scope, reserve)
         usage = None

@@ -159,7 +159,8 @@ test("tokens expire before the server lifetime ends and logout clears memory and
   assert.equal(logout.searchParams.get("logout_uri"), "https://d111111abcdef8.cloudfront.net/");
 });
 // ---- The real app.js under a stubbed browser.
-function browser({config, token, session = {authenticated: true, development: false}, workspaceStatus = 200}) {
+function browser({config, token, session = {authenticated: true, development: false}, workspaceStatus = 200, start = "#sign-in",
+                  guestStatus = 200, guestSessionStatus = 200}) {
   const requests = [];
   const element = () => ({innerHTML: "", dataset: {}, classList: {toggle() {}, add() {}, remove() {}}, addEventListener() {}, querySelector: () => null,
     querySelectorAll: () => [], focus() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, closest: () => null});
@@ -167,8 +168,10 @@ function browser({config, token, session = {authenticated: true, development: fa
   const skip = element();
   const store = new Map();
   const handlers = {};
-  let hash = "#sign-in";
+  let hash = start;
+  let guestIssued = 0;
   const location = {search: "", origin: "https://d111111abcdef8.cloudfront.net", assign(url) { location.assigned = url; },
+    reload() { location.reloaded = (location.reloaded || 0) + 1; },
     get hash() { return hash; }, set hash(value) { hash = `#${String(value).replace(/^#/, "")}`; }};
   const sandbox = {
     console, Intl, URL, URLSearchParams, TextEncoder, Uint8Array, Promise, JSON, Date, setTimeout,
@@ -185,6 +188,15 @@ function browser({config, token, session = {authenticated: true, development: fa
       const reply = (status, body, type = "application/json") => ({ok: status < 400, status, headers: {get: () => type}, json: async () => body,
         blob: async () => ({size: 1})});
       if (url === "/config.json") return config ? reply(200, config) : reply(404, {error: "missing"}, "text/html");
+      if (url === "/api/guest/session" && options.method === "POST") {
+        guestIssued += 1;
+        return guestStatus === 200 ? reply(200, {token: `${String.fromCharCode(96 + guestIssued)}`.repeat(43), guest: true}) : reply(guestStatus, {error: "Guest access is busy. Try again later."});
+      }
+      if (url === "/api/guest/session") {
+        const valid = options.headers?.["x-cyberbridge-guest"] && !(guestSessionStatus === 401 && options.headers["x-cyberbridge-guest"].startsWith("z"));
+        return valid ? reply(200, {authenticated: true, development: false, guest: true}) : reply(401, {error: "ended"});
+      }
+      if (url.startsWith("/api/guest/")) url = `/api/${url.slice(11)}`;
       if (url.endsWith("/oauth2/token")) return reply(200, {access_token: token, token_type: "Bearer", expires_in: 3600});
       if (url === "/api/session") return reply(200, session);
       if (url === "/api/workspace") return reply(workspaceStatus, {workspace: null});

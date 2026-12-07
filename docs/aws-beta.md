@@ -14,7 +14,7 @@ Browser ──HTTPS──> CloudFront ──(default)──> private S3 bucket (
 |---|---|
 | Sign-in | Cognito user pool with `AllowAdminCreateUserOnly`. Authorization code flow with PKCE, no client secret, optional TOTP MFA. One custom scope, `cyberbridge/workspace`. |
 | Tokens | The browser keeps the access token in memory only (one hour at most). Reloading or closing a tab clears its workspace session. Choose **Sign in securely** to start a new PKCE authorization. Cognito may reuse an available hosted session. Logout clears memory and ends the Cognito session. No refresh token is stored or used. |
-| API | REST API, regional, Cognito authorizer that requires an access token with the workspace scope. Stage throttle 10 requests per second, burst 20. Only `GET /health` is public. |
+| API | REST API, regional, Cognito authorizer that requires an access token with the workspace scope. Stage throttle 10 requests per second, burst 20. `GET /health` is public. `/api/guest/*` is public at the gateway and returns 404 unless `EnableGuestAccess=true` (see Guest access). |
 | Lambda | `lambda_api` accepts REST (payload 1.0) and HTTP API (2.0) events. It requires `token_use=access`, the issuer, the app client ID and the scope. It reads the identity only from authorizer claims, never from headers or the body. `exp` is checked again when it can be read. |
 | Tenant isolation | Actor = SHA-256 of issuer and subject. The business comes from the DynamoDB membership, re-checked inside each transaction with a revision condition. |
 | Membership | Created transactionally when an invited user completes onboarding, so every tester has exactly one workspace. Revoke with `scripts/manage-tester.ps1 -Revoke`. It sets the membership inactive, which takes effect on the next request, and disables the Cognito user. |
@@ -90,6 +90,21 @@ aws cloudfront create-invalidation --distribution-id <DistributionId> --paths "/
 ### Cleanup
 
 `sam delete --stack-name cyberbridge-beta --region ap-southeast-5 --profile sandbox` removes the stack after the bucket is empty (`aws s3 rm s3://<SiteBucketName> --recursive`). The DynamoDB table has `DeletionPolicy: Retain`. Export what you need, then delete the table on purpose. Do this only for this project's own stack.
+
+## Guest access (competition demo)
+
+`EnableGuestAccess=true` lets visitors use CyberBridge without signing in. Cognito accounts and `#sign-in` keep working unchanged.
+
+| Concern | Decision |
+|---|---|
+| Session | `POST /api/guest/session` returns a 256-bit random token. DynamoDB stores only its SHA-256 hash (`GUEST#<hash>`, `SESSION`) with an 8-hour expiry. Requests send it in `x-cyberbridge-guest`. |
+| Identity and isolation | Each token maps to a `guest-<random>` actor and one auto-onboarded fictional "Guest demo business". Membership and revision checks are the same as for members, so a guest can reach only its own workspace. Guest routes reject Cognito paths and `/api/guest/dev/*`. |
+| Abuse limits | At most `GuestSessionsPerHour` (default 60) new sessions per hour, counted transactionally in `SYSTEM#GUEST`. Over the cap returns 429. The stage throttle (10 per second, burst 20) still applies. |
+| Bedrock | Guests may run the synthetic scenarios with per-request consent. `AiMaxPerWorkspace` caps attempts per workspace (0 turns the cap off). The global `AiMaxRequests` and `AiBudgetMicroUsd` caps still apply. |
+| Browser | The guest token stays in `sessionStorage` for the tab, so a reload keeps the workspace. Sign out discards it and starts a new guest workspace. Cognito tokens stay in memory. |
+| Known limitation | Guest workspaces are not deleted automatically. Expired sessions stop working, and their data stays in the table. |
+
+Turn it off by deploying with `EnableGuestAccess=false`. The route then returns 404.
 
 ## Cost estimate
 

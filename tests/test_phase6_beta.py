@@ -170,7 +170,9 @@ class BetaInfrastructureTests(unittest.TestCase):
         for expected in ("DefaultAuthorizer: CognitoUsers", "UserPoolArn: !GetAtt UserPool.Arn", "AuthorizationScopes: [cyberbridge/workspace]",
                          "ThrottlingRateLimit: 10", "ThrottlingBurstLimit: 20", "Type: REGIONAL"):
             self.assertIn(expected, api)
-        self.assertEqual(1, self.template.count("Authorizer: NONE"), "only the health route is public")
+        self.assertEqual(2, self.template.count("Authorizer: NONE"), "only the health and guest routes are public")
+        self.assertIn("Path: /api/guest/{proxy+}", self.template)
+        self.assertIn("Default: 'false'", self.template.split("EnableGuestAccess:")[1].split("GuestSessionsPerHour:")[0])
     def test_cognito_is_invite_only_with_code_flow_and_no_client_secret_or_implicit_flow(self):
         pool, client = self.block("UserPool"), self.block("UserPoolClient")
         self.assertIn("AllowAdminCreateUserOnly: true", pool)

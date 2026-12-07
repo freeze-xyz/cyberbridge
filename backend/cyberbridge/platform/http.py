@@ -14,6 +14,7 @@ from ..services.questionnaire import ANSWERS, QUESTIONNAIRE_VERSION, QUESTIONS
 from ..services.captures import ImageBusy, ImageUnavailable
 from ..services.website_lab import LabBusy, LabUnavailable
 from ..services import knowledge, receptionist
+from .guest import GuestLimit
 from .inputs import ONBOARDING_OPTIONS, FieldError, choice, fields
 from .service import MissingRecord, Platform, present
 from .storage import Conflict, StoreUnavailable
@@ -97,7 +98,7 @@ def respond_error(error: Exception) -> Response:
         return Response(429 if error.code == "throttled" else 503, {"error": str(error), "code": error.code})
     if isinstance(error, StoreUnavailable):
         return Response(503, {"error": "Business storage is temporarily unavailable"})
-    if isinstance(error, (LabBusy, ImageBusy)):
+    if isinstance(error, (LabBusy, ImageBusy, GuestLimit)):
         return Response(429, {"error": str(error)})
     if isinstance(error, (LabUnavailable, ImageUnavailable)):
         return Response(503, {"error": str(error)})

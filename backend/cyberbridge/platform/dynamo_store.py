@@ -92,6 +92,43 @@ class DynamoStore:
                 raise AccessDenied("Business access denied") from None
             raise
 
+    def create_guest_session(self, token_hash: str, actor_id: str, expires: int, window: str, limit: int) -> None:
+        """Atomically count the session in this hour's window and store the hashed token. Uses only
+        GetItem and transactional PutItem, which the existing role already allows."""
+        from .guest import GuestLimit
+        counter_key = _key("SYSTEM#GUEST", f"WINDOW#{window}")
+        session = {**_key(f"GUEST#{token_hash}", "SESSION"), "actor": {"S": actor_id}, "expires": {"N": str(expires)}}
+        for _ in range(4):
+            current = self._call("get_item", TableName=self.table_name, Key=counter_key, ConsistentRead=True).get("Item")
+            count = int(current["count"]["N"]) if current else 0
+            if count >= limit:
+                raise GuestLimit("Guest access is busy. Try again later.")
+            put = {"TableName": self.table_name, "Item": {**counter_key, "count": {"N": str(count + 1)}, "revision": {"N": str(count + 1)}}}
+            if current:
+                put |= {"ConditionExpression": "#revision = :old", "ExpressionAttributeNames": {"#revision": "revision"},
+                        "ExpressionAttributeValues": {":old": current["revision"]}}
+            else:
+                put["ConditionExpression"] = "attribute_not_exists(pk)"
+            try:
+                self._call("transact_write_items", TransactItems=[
+                    {"Put": put},
+                    {"Put": {"TableName": self.table_name, "Item": session, "ConditionExpression": "attribute_not_exists(pk)"}},
+                ])
+                return
+            except Conflict:
+                continue
+        raise GuestLimit("Guest access is busy. Try again later.")
+
+    def guest_actor(self, token_hash: str, now: int) -> str | None:
+        item = self._call("get_item", TableName=self.table_name, Key=_key(f"GUEST#{token_hash}", "SESSION"), ConsistentRead=True).get("Item")
+        try:
+            if not item or int(item["expires"]["N"]) <= now:
+                return None
+            actor = item["actor"]["S"]
+        except (KeyError, TypeError, ValueError):
+            return None
+        return actor if actor.startswith("guest-") else None
+
     def read_ai_ledger(self, scope: BusinessScope) -> dict:
         """Read-only, strongly consistent view of the shared pilot ledger for an active member."""
         if self.membership(scope.actor_id) != Membership(scope.business_id, True):

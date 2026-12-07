@@ -73,8 +73,28 @@ function themeButton() {
 
 const auth = cbAuthFactory.create({fetch:(...args) => fetch(...args), location, sessionStorage, crypto});
 let production = false;
+// Guest access: an isolated fictional workspace for this browser tab, without sign-in. The guest token is
+// kept for this tab only (sessionStorage) so a reload keeps the same workspace. Cognito tokens stay in memory.
+const guestKey = "cb-guest";
+let guestMemory = null;
+function guestToken() {
+  try { return sessionStorage.getItem(guestKey) || guestMemory; } catch { return guestMemory; }
+}
+function clearGuest() {
+  guestMemory = null;
+  try { sessionStorage.removeItem(guestKey); } catch { /* Nothing stored. */ }
+}
+async function startGuest() {
+  const reply = await fetch("/api/guest/session",{method:"POST",credentials:"omit",cache:"no-store",
+    headers:{"content-type":"application/json"},body:"{}"});
+  const result = await reply.json().catch(() => ({}));
+  if (!reply.ok || typeof result.token !== "string") throw new Error(result.error || "Guest access is unavailable. Try again shortly.");
+  guestMemory = result.token;
+  try { sessionStorage.setItem(guestKey,result.token); } catch { /* Memory only for this page. */ }
+}
 function endSession() {
   auth.clear();
+  if (guestToken()) { clearGuest(); location.reload(); return; }
   clearWorkspace({authenticated:false, development:false, production:true});
   navigate("sign-in");
 }
@@ -83,13 +103,16 @@ function authorized(accept, data) {
   if (accept) options.headers.accept = accept;
   if (production) {
     const token = auth.token();
-    if (!token) { endSession(); throw new Error("Your session has ended. Sign in again."); }
-    options.headers.authorization = `Bearer ${token}`;
+    const guest = token ? null : guestToken();
+    if (!token && !guest) { endSession(); throw new Error("Your session has ended. Sign in again."); }
+    if (token) options.headers.authorization = `Bearer ${token}`;
+    else options.headers["x-cyberbridge-guest"] = guest;
   }
   if (data !== undefined) options.headers["content-type"] = "application/json";
   return options;
 }
 async function send(url, options) {
+  if (options.headers?.["x-cyberbridge-guest"] && url.startsWith("/api/")) url = `/api/guest/${url.slice(5)}`;
   try { return await fetch(url, options); } catch { throw new Error(production ? "Connection lost. Check your connection and try again." : "Connection lost. Try again when the local server is running."); }
 }
 function expired(response, session, url) {
@@ -1025,7 +1048,8 @@ app.addEventListener("click", event => {
       navigate(state.workspace ? "dashboard" : "onboarding");
     });
   } else if (action === "sign-out" && production) {
-    auth.signOut();
+    if (guestToken()) { clearGuest(); location.reload(); }  // Ends this guest workspace; a fresh one starts.
+    else auth.signOut();
   } else if (action === "sign-out") {
     runIn(app,button,async () => {
       await request("/api/dev/sign-out","POST",{});
@@ -1194,7 +1218,14 @@ async function detectProduction() {
     if (production) {
       const outcome = await auth.complete();
       if (outcome === "failed") state.failure = "Sign-in did not complete. Try again.";
-      state.session = auth.signedIn ? await request("/api/session") : {authenticated:false, development:false, production:true};
+      if (!auth.signedIn && location.hash !== "#sign-in") {
+        // No sign-in needed: reuse this tab's guest workspace or start a new one.
+        if (!guestToken()) await startGuest();
+        try { state.session = await request("/api/session"); }
+        catch { clearGuest(); await startGuest(); state.session = await request("/api/session"); }
+      } else {
+        state.session = auth.signedIn ? await request("/api/session") : {authenticated:false, development:false, production:true};
+      }
       if (outcome === "signed-in") navigate("dashboard");
     } else {
       state.session = await request("/api/session");
