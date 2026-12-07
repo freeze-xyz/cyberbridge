@@ -110,7 +110,7 @@ ARTICLES = (
              "Asingkan peranti terjejas, simpan bukti dan dapatkan bantuan pakar sebelum memulihkan."),
             ("Disconnect affected devices from the network where safe.", "Do not wipe or restart them.",
              "Contact a qualified responder.", "Restore only from a backup you know is clean."),
-            ("ransomware", "encryption", "files", "files_missing"), ("cyber999",), urgent=True),
+            ("ransomware", "encryption"), ("cyber999",), urgent=True),
     Article("data-exposure", "recover", ("If personal data may be exposed", "Jika data peribadi mungkin terdedah"),
             ("Restrict access, preserve records and involve the person responsible for privacy promptly.",
              "Hadkan akses, simpan rekod dan libatkan pegawai privasi dengan segera."),

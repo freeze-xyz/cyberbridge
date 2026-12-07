@@ -1,5 +1,9 @@
 # CyberBridge API contract (Phase 10)
 
+> **Vibe Security conversation:** the `/api/chat/*` contract, provenance values, cards and errors are in
+> [`docs/vibe-security.md`](vibe-security.md). Additive change to Secure: `GET /api/secure` now includes
+> `secure.website_check = {available, scope, message}`. Show `message` and hide the check form when `available` is false.
+
 All routes are same-origin under `/api/`. Production requests send `Authorization: Bearer <access token>`, and local development uses the loopback session. JSON bodies are limited to 32 KiB, must use `content-type: application/json`, and reject unknown or duplicate fields with `400`.
 
 Errors return `{"error": "..."}`. Field-level validation errors also include `"field"`, which is additive and doesn't change existing clients. Status codes: `400` validation, `401` not signed in, `403` access denied, `404` unavailable, `409` conflict, `413` too large, `429` limit, `503` unavailable. Every existing route keeps its previous shape.

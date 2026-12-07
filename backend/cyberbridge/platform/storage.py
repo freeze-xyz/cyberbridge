@@ -59,6 +59,9 @@ class Workspace:
     secure: dict = field(default_factory=dict)
     investigations: dict = field(default_factory=dict)
     recoveries: dict = field(default_factory=dict)
+    # Redacted conversation turns and pending confirmation cards (chat_service). Omitted from the snapshot when empty,
+    # so existing snapshots are unchanged and earlier releases still read later ones.
+    conversations: dict = field(default_factory=dict)
 
     def business_repository(self, scope: BusinessScope) -> InMemoryBusinessRepository:
         repository = InMemoryBusinessRepository((self.profile,))
@@ -93,6 +96,8 @@ def workspace_json(workspace: Workspace) -> str:
         | ({INSTRUCTIONS_KEY: sidecars[case_id]} if case_id in sidecars else {})
         for case_id, case in records["recoveries"].items()
     }
+    if not records["conversations"]:
+        records.pop("conversations")
     payload = json.dumps({"schema": 1, **records}, ensure_ascii=False, separators=(",", ":"), default=encode_datetime)
     if len(payload.encode("utf-8")) > MAX_WORKSPACE_BYTES:
         raise ValueError("This workspace has reached its storage limit")
@@ -147,7 +152,10 @@ def read_workspace(payload: str, business_id: str) -> Workspace:
             secure=data.get("secure", {}),
             investigations=data.get("investigations", {}),
             recoveries=recoveries,
+            conversations=data.get("conversations", {}),
         )
+        if type(workspace.conversations) is not dict:
+            raise ValueError("Invalid conversations")
         if any(record.business_id != business_id for name in RECORD_FIELDS.values()
                for record in getattr(workspace, name)):
             raise ValueError("Cross-business stored record")

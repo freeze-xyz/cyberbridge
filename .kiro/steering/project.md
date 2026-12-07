@@ -26,6 +26,7 @@ inclusion: always
 - Cognito tokens stay in memory. Do not use `localStorage` or `sessionStorage` for them. The only exception is the guest token, kept per tab in `sessionStorage` (`cb-guest`) so a reload keeps the guest workspace. Never log any token.
 - Treat evidence content as untrusted. Production evidence upload stays disabled until a quarantine and validation flow exists with private encrypted storage.
 - Real workspace explanations are rule-based only. A model may receive only code-owned synthetic specialist scenarios (see `AGENTS.md`).
+- Prepared, not active: the Vibe Security conversation (`/api/chat/*`, `docs/vibe-security.md`) may send redacted user text, coded business context and tool results to the approved model only when `EnableConversationAi=true` is separately approved, with per-turn consent. Pasted evidence stays outside the model. Keep it `false` until then and test only with injected providers.
 - Live Bedrock stays disabled (`EnableSyntheticAi=false`). Do not invoke Bedrock, create model access or change the approved-model parameters without explicit approval. Keep tests on injected providers.
 - Grant least-privilege IAM. No wildcard actions or resources, no IAM users, no long-lived access keys.
 

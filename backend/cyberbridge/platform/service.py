@@ -26,8 +26,10 @@ class BusinessConflict(Conflict):
 
 
 class Platform:
-    def __init__(self, store: WorkspaceStore, *, image_store=None, website_lab=None, pilot=None) -> None:
+    def __init__(self, store: WorkspaceStore, *, image_store=None, website_lab=None, pilot=None,
+                 chat_ai: bool | None = None) -> None:
         from .assistant import WorkspaceAssistant
+        from .chat_service import ChatService
         from .response_service import ResponseWorkspace
         from .secure_service import SecureWorkspace
         from .specialist_service import SpecialistService
@@ -42,6 +44,8 @@ class Platform:
         self.assistant = WorkspaceAssistant(self, pilot)
         self.specialists = SpecialistService(self)
         self.reports = ReportService(self)
+        # Conversational AI needs its own switch (CB_CHAT_AI) on top of the pilot approval. None reads the environment.
+        self.chat = ChatService(self, chat_ai)
 
     def scope(self, actor_id: str) -> BusinessScope | None:
         identifier(actor_id, "actor ID")
@@ -203,6 +207,7 @@ def present(workspace: Workspace | None) -> dict | None:
     result = json.loads(workspace_json(workspace))
     for internal in ("schema", "asset_receipts", "evidence", "investigations", "recoveries"):
         result.pop(internal)
+    result.pop("conversations", None)
     result.pop("secure")
     result["finding_statuses"] = {item["finding_id"]: item["status"] for item in workspace.secure.get("issues", {}).values()}
     latest = workspace.assessments[-1] if workspace.assessments else None

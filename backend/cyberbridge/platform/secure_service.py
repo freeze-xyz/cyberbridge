@@ -131,6 +131,13 @@ class SecureWorkspace:
                 "action_order": recommended_order(issues, retained, website),
                 "captures": gallery, "capture_guides": captures.CAPTURE_GUIDES, "capture_available": self.images is not None,
                 "fixture_available": self.lab is not None, "website_checks": workspace.secure.get("website_checks", []),
+                # Explicit status so a client never offers a check this deployment cannot run.
+                "website_check": {"available": self.lab is not None,
+                                  "scope": "controlled_demonstration" if self.lab is not None else "unavailable",
+                                  "message": ("Checks run only against the built-in practice site. Your website is never scanned."
+                                              if self.lab is not None else
+                                              "Website checks are not available in this release. CyberBridge does not scan "
+                                              "business websites. Use the Secure questions about your website instead.")},
                 "website_assessment": website,
                 "incident_options": [{"id": item.record_id, "title": item.title}
                                      for item in workspace.incidents if item.record_id in workspace.recoveries],
@@ -258,7 +265,7 @@ class SecureWorkspace:
 
     def check_website(self, actor: str, data: object) -> Workspace:
         if self.lab is None:
-            raise MissingRecord("The website demonstration is available only on the development server")
+            raise MissingRecord("Website checks are not available in this release. CyberBridge does not scan business websites.")
         data = inputs.fields(data, {"request_id", "profile", "authorized"})
         mode = inputs.choice(data["profile"], MODES, "demonstration profile")
         if data["authorized"] is not True:

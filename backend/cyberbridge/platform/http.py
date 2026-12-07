@@ -28,6 +28,9 @@ INVESTIGATION_PATH = re.compile(r"/api/verify/investigations/(verify-[0-9a-f]{32
 ESCALATE_PATH = re.compile(r"/api/verify/investigations/(verify-[0-9a-f]{32})/escalate", re.ASCII)
 ARTICLE_PATH = re.compile(r"/api/knowledge/([a-z0-9][a-z0-9-]{0,63})", re.ASCII)
 INCIDENT_PATH = re.compile(r"/api/recover/incidents/(incident-[0-9a-f]{32})", re.ASCII)
+CHAT_PATH = re.compile(r"/api/chat/conversations/(chat-[0-9a-f]{32})", re.ASCII)
+CHAT_TURN_PATH = re.compile(r"/api/chat/conversations/(chat-[0-9a-f]{32})/turns", re.ASCII)
+CHAT_CARD_PATH = re.compile(r"/api/chat/conversations/(chat-[0-9a-f]{32})/cards/(card-[0-9]{1,3})/confirm", re.ASCII)
 SECURITY_HEADERS = {
     "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
     "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()",
@@ -139,6 +142,8 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
             return Response(200, platform.specialists.scenario(actor, data))
         if (method, path) == ("POST", "/api/receptionist"):
             return Response(200, _receptionist(platform, actor, data))
+        if path.startswith("/api/chat/"):
+            return _chat(platform, actor, method, path, data)
         if (method, path) == ("GET", "/api/knowledge"):
             return Response(200, {"articles": [knowledge.present(item) for item in knowledge.ARTICLES]})
         if (method, path) == ("POST", "/api/knowledge/search"):
@@ -196,6 +201,27 @@ def dispatch(platform: Platform, actor: str | None, method: str, path: str, data
     except (HTTPError, ValueError, AccessDenied, MissingRecord, ContextUnavailable, Conflict, StoreUnavailable,
             LabBusy, LabUnavailable, ImageBusy, ImageUnavailable, PilotLimit, PilotReceipt, AIProviderError) as error:
         return respond_error(error)
+
+
+def _chat(platform: Platform, actor: str, method: str, path: str, data: dict | None) -> Response:
+    chat = platform.chat
+    if (method, path) == ("GET", "/api/chat/status"):
+        return Response(200, chat.status(actor))
+    if (method, path) == ("GET", "/api/chat/conversations"):
+        return Response(200, chat.current(actor))
+    if (method, path) == ("POST", "/api/chat/conversations"):
+        return Response(200, chat.create(actor, data))
+    if found := CHAT_CARD_PATH.fullmatch(path):
+        return Response(200, chat.confirm(actor, found[1], found[2], data)) if method == "POST" else Response(405, {"error": "Method is unavailable"})
+    if found := CHAT_TURN_PATH.fullmatch(path):
+        return Response(200, chat.turn(actor, found[1], data)) if method == "POST" else Response(405, {"error": "Method is unavailable"})
+    if found := CHAT_PATH.fullmatch(path):
+        if method == "GET":
+            return Response(200, chat.get(actor, found[1]))
+        if method == "DELETE":
+            return Response(200, chat.delete(actor, found[1]))
+        return Response(405, {"error": "Method is unavailable"})
+    return Response(404, {"error": "This feature is unavailable"})
 
 
 def _secure(platform: Platform, actor: str, method: str, path: str, data: dict | None) -> Response:

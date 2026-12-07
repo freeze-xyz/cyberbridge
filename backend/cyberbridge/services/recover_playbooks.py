@@ -26,8 +26,19 @@ IMMEDIATE = (
     {"id": "payment_change", "categories": ("payment",), "exposures": (), "symptoms": ("payment",),
      "text": "Pause unverified payments. Check changed instructions with the supplier using a contact you already trust."},
     {"id": "account", "categories": ("account",), "exposures": ("credentials", "account"), "symptoms": ("login", "locked_out"),
-     "text": "Use a clean device to contact your trusted administrator or provider. Ask them to secure the account and review active sessions."},
+     "text": "From a clean device, change the password of the affected account and of any account that uses the same password, "
+             "sign out all active sessions and turn on a second sign-in step. If someone else manages the account, ask them to do this now."},
 )
+# Bahasa Malaysia versions of the same code-owned immediate steps, keyed by rule ID.
+IMMEDIATE_MS = {
+    "funds": "Jika wang telah dipindahkan, hubungi bank anda dengan segera melalui nombor rasmi dan hubungi NSRC di talian 997.",
+    "encryption": "Minta sokongan IT mengasingkan peranti yang terjejas daripada rangkaian jika selamat. "
+                  "Jangan mulakan semula, padam atau sambungkan semula peranti tersebut.",
+    "data": "Minta pemilik yang diberi kuasa menyekat perkongsian yang terjejas, simpan rekod dan segera hubungi ketua privasi yang bertanggungjawab.",
+    "payment_change": "Tangguhkan bayaran yang belum disahkan. Semak arahan yang berubah dengan pembekal melalui nombor yang sudah anda percayai.",
+    "account": "Menggunakan peranti yang selamat, tukar kata laluan akaun yang terjejas dan mana-mana akaun yang menggunakan kata laluan yang sama, "
+               "log keluar semua sesi aktif dan aktifkan langkah log masuk kedua. Jika orang lain mengurus akaun itu, minta mereka melakukannya sekarang.",
+}
 
 SIGNALS = (
     ("ransomware", (), ("encryption",)), ("payment", ("money",), ("payment",)),
@@ -57,7 +68,8 @@ class Playbook:
 
 PLAYBOOKS = {
     "account": Playbook("Business email or account compromise",
-        "Contact your trusted administrator or provider from a clean device to secure access and review active sessions.",
+        "From a clean device, change the affected password and any reused password, sign out active sessions and turn on a second "
+        "sign-in step. If a trusted administrator or provider manages the account, ask them to secure access and review active sessions.",
         "Keep the original message and record sign-in times, unexpected account changes and actions already taken.",
         "With your administrator, confirm access was restored and review forwarding rules, sign-in methods and connected apps.",
         "Reassess multifactor authentication, individual accounts and employee access in Secure.", ("mfa", "shared_accounts", "access")),
@@ -110,7 +122,9 @@ def categories(requested: str, exposures: list[str], symptoms: list[str]) -> tup
     urgent = tuple(key for key in detected if key in ("ransomware", "data") or key == "payment" and "money" in exposures)
     if requested == "guided" and not detected:
         raise ValueError("Choose an incident type or select a symptom to get a response plan")
-    primary = urgent[0] if urgent else detected[0] if requested == "guided" else requested
+    # Exposed sign-in details outrank a payment change that has not moved money: the account can still be taken over.
+    exposed = "account" in detected and bool({"credentials", "account"}.intersection(exposures))
+    primary = urgent[0] if urgent else ("account" if exposed else detected[0]) if requested == "guided" else requested
     return tuple(dict.fromkeys((primary, *detected, *(() if requested == "guided" else (requested,)))))
 
 

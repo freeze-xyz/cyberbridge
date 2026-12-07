@@ -45,6 +45,11 @@ Parameters:
     MinValue: 0
     MaxValue: 100
     Description: Live attempts allowed per workspace (0 = no per-workspace cap). Counted in the same retained ledger.
+  EnableConversationAi:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Let the conversation route call Bedrock (needs EnableSyntheticAi as well). Off by default; conversations then use rules.
   EnableGuestAccess:
     Type: String
     AllowedValues: ['true', 'false']
@@ -249,6 +254,7 @@ Resources:
           CB_AI_BUDGET_MICRO_USD: !Sub '${AiBudgetMicroUsd}'
           CB_AI_MAX_PER_WORKSPACE: !Sub '${AiMaxPerWorkspace}'
           CB_GUEST_ACCESS: !Ref EnableGuestAccess
+          CB_CHAT_AI: !If [AiPilotEnabled, !Ref EnableConversationAi, 'false']
           CB_GUEST_SESSIONS_PER_HOUR: !Sub '${GuestSessionsPerHour}'
       Events:
         Workspace:

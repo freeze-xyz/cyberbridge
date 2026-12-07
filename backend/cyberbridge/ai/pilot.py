@@ -117,10 +117,12 @@ def provider(settings: PilotSettings) -> AIProvider:
 
 
 class Pilot:
-    def __init__(self, settings: PilotSettings, ledger: PilotLedger, make_provider: Callable[[], AIProvider]) -> None:
+    def __init__(self, settings: PilotSettings, ledger: PilotLedger, make_provider: Callable[[], AIProvider],
+                 make_converse: Callable[[], object] | None = None) -> None:
         self.settings = settings
         self.ledger = ledger
         self.make_provider = make_provider
+        self.make_converse = make_converse
 
     def summary(self, scope: BusinessScope) -> dict:
         """Deployment-wide allowance. Counters live in the retained data table, so redeployments do not reset them."""
@@ -136,6 +138,61 @@ class Pilot:
                        "workspace_remaining": min(remaining, max(0, self.settings.per_workspace - used))}
         return result
 
+    def _reservation(self, key: str, tag: str, feature: str, estimated: int) -> Callable[[dict], dict]:
+        """One durable reservation per model call, under the deployment-wide attempt and estimate caps and the
+        optional per-workspace cap. Shared by every live path, so no route can bypass the limits."""
+        def reserve(attempts):
+            if key in attempts:
+                raise PilotReceipt("This live request already has a reservation. It was not repeated.")
+            if any(item["status"] == "token_envelope" for item in attempts.values()):
+                raise PilotLimit("The pilot stopped after a response exceeded its expected token envelope.")
+            if (len(attempts) >= self.settings.requests
+                    or sum(max(item["reserved"], item.get("estimated") or 0) for item in attempts.values()) + estimated > self.settings.budget):
+                raise PilotLimit("The shared synthetic pilot request or estimated budget limit has been reached.")
+            if self.settings.per_workspace and sum(item.get("scope") == tag for item in attempts.values()) >= self.settings.per_workspace:
+                raise PilotLimit("This workspace has used its live demonstration attempts.")
+            return attempts | {key: {"feature": feature, "reserved": estimated, "status": "reserved", "scope": tag}}
+        return reserve
+
+    def invoke_converse(self, scope: BusinessScope, request_id: str, feature: str, request) -> tuple[object, dict]:
+        """One metered Converse call (conversation path). No retry. Returns (reply, usage summary)."""
+        from .converse import CONVERSE_INPUT_RESERVE, MAX_REQUEST_CHARS
+        if self.make_converse is None:
+            raise AIProviderError("Conversational inference is not configured.", "pilot_disabled")
+        if request.max_tokens != self.settings.max_output or request.size() > MAX_REQUEST_CHARS:
+            raise ValueError("The conversation request exceeds the pilot envelope")
+        key = sha256(f"{scope.business_id}\0{request_id}".encode()).hexdigest()
+        estimated = self.settings.estimate(Usage(CONVERSE_INPUT_RESERVE, self.settings.max_output))
+        self.ledger.mutate_ai_ledger(scope, self._reservation(key, scope_tag(scope), feature, estimated))
+        usage, status, latency = None, "failed", None
+        try:
+            started = monotonic()
+            try:
+                reply = self.make_converse().converse(request)
+            finally:
+                latency = int((monotonic() - started) * 1000)
+            usage = reply.usage
+            if reply.simulated or usage is None:
+                raise AIProviderError("A live, metered Bedrock response was not returned.", "invalid_response")
+            if usage.input_tokens > CONVERSE_INPUT_RESERVE or usage.output_tokens > self.settings.max_output:
+                raise AIProviderError("The model exceeded the estimated token envelope. The pilot has been stopped.", "token_envelope")
+            status = "validated"
+            return reply, {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+                           "estimated_micro_usd": self.settings.estimate(usage), "latency_ms": latency}
+        except AIProviderError as error:
+            usage = error.usage or usage
+            status = error.code
+            if usage and (usage.input_tokens > CONVERSE_INPUT_RESERVE or usage.output_tokens > self.settings.max_output):
+                status = "token_envelope"
+            raise
+        finally:
+            def complete(attempts):
+                record = attempts[key] | {"status": status, "estimated": self.settings.estimate(usage) if usage else None,
+                                          "input_tokens": usage.input_tokens if usage else None,
+                                          "output_tokens": usage.output_tokens if usage else None, "latency_ms": latency}
+                return attempts | {key: record}
+            self.ledger.mutate_ai_ledger(scope, complete)
+
     def invoke(self, scope: BusinessScope, request_id: str, feature: str, *, category: str | None = None) -> tuple[object, dict]:
         if feature in guidance.ROUTES and category is None:
             request = guidance.prepare_synthetic(feature, self.settings.max_output)
@@ -150,24 +207,10 @@ class Pilot:
     def invoke_prepared(self, scope: BusinessScope, request_id: str, feature: str, request, validate) -> tuple[object, dict]:
         """Shared durable path: one reservation per request ID, cumulative cap and estimate, no retry."""
         key = sha256(f"{scope.business_id}\0{request_id}".encode()).hexdigest()
-        tag = scope_tag(scope)
         estimated = self.settings.reserve(bool(request.image_png))
         if request.max_tokens != self.settings.max_output or len(request.prompt.encode()) + len((request.system or "").encode()) > 4096:
             raise ValueError("The synthetic request exceeds the pilot envelope")
-
-        def reserve(attempts):
-            if key in attempts:
-                raise PilotReceipt("This live request already has a reservation. It was not repeated.")
-            if any(item["status"] == "token_envelope" for item in attempts.values()):
-                raise PilotLimit("The pilot stopped after a response exceeded its expected token envelope.")
-            if (len(attempts) >= self.settings.requests
-                    or sum(max(item["reserved"], item.get("estimated") or 0) for item in attempts.values()) + estimated > self.settings.budget):
-                raise PilotLimit("The shared synthetic pilot request or estimated budget limit has been reached.")
-            if self.settings.per_workspace and sum(item.get("scope") == tag for item in attempts.values()) >= self.settings.per_workspace:
-                raise PilotLimit("This workspace has used its live demonstration attempts.")
-            return attempts | {key: {"feature": feature, "reserved": estimated, "status": "reserved", "scope": tag}}
-
-        self.ledger.mutate_ai_ledger(scope, reserve)
+        self.ledger.mutate_ai_ledger(scope, self._reservation(key, scope_tag(scope), feature, estimated))
         usage = None
         status = "failed"
         latency = None
