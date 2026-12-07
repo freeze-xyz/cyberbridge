@@ -87,6 +87,8 @@ Turn = {turn_id, request_id, created_at, locale,
         action_cards: [Card]  (pending cards of the conversation),
         handles: [{handle: "a1", kind}],
         redactions: {link?, email?, phone?, id_number?, number?, secret?: count},
+        validation: null | {passed: true} | {passed: false, rule: "length" | "control_characters" | "link" | "contact_or_markup"
+                    | "long_number" | "guarantee" | "action_claim" | "verification_claim" | "invalid_request"},  // code only
         usage: null | {model_calls, input_tokens, output_tokens, estimated_usd},
         requires_review: true, verification_status: null}
 TextBlock = {type: "text", text, provenance: "ai_generated" | "rule_based"}
@@ -149,8 +151,13 @@ Applies when `EnableConversationAi=true` is approved:
   bad arguments and calls beyond five per turn return errors and are never executed.
 - Every change is a card that the user confirms. Confirmation calls the existing scoped endpoint with a request ID
   derived from the card, so it is idempotent. Ownership is checked on every read and write.
-- Model text is rejected (rule-based fallback) if it contains links, email addresses, markup, "verified" claims or
-  claims that an action was performed. Model output can never set a verification status.
+- Pasted items are always checked before the first model call (`selected_by: "required"`). The model receives only the
+  sanitized results and cannot skip or repeat those checks; it still chooses the other tools.
+- Model text is rejected (rule-based fallback) if it contains links, email addresses, markup or long numbers, a guarantee,
+  a claim that an action was performed, or a positive verification claim ("the sender is verified", "confirmed fraud").
+  Negated uncertainty ("could not be verified", "not independently verified") is allowed. Each rejection records only a
+  reason code in `validation.rule`; the rejected text is never stored or logged. Model output can never set a
+  verification status.
 - The global inference profile may process requests outside Malaysia. Only fictional data is allowed for that reason.
 
 ## Limits and cost

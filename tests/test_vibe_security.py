@@ -130,7 +130,12 @@ class AcceptanceScenario(Base):
         self.assertEqual("rule_based", first["emergency"]["provenance"])
         # 3-4. Real tool executions with observed indicators and limitations.
         blocks = self.tool_blocks(first)
-        self.assertTrue(all(block["status"] == "ok" and block["selected_by"] == "ai" for block in blocks.values()), blocks)
+        self.assertTrue(all(block["status"] == "ok" for block in blocks.values()), blocks)
+        # Supplied evidence ran before the model; the model's repeat requests for it did not run again.
+        self.assertEqual(("required", "required"), (blocks["check_message"]["selected_by"], blocks["check_url"]["selected_by"]))
+        self.assertEqual(1, sum(block.get("tool") == "check_message" for block in first["blocks"]))
+        self.assertTrue(all(blocks[name]["selected_by"] == "ai" for name in ("get_business_context", "triage_incident", "propose_incident")))
+        self.assertEqual({"passed": True}, first["validation"])
         codes = {row["code"] for row in blocks["check_message"]["data"]["indicators"]}
         self.assertTrue({"sender_mismatch", "secrets"} <= codes, codes)
         self.assertEqual("observed", blocks["check_message"]["provenance"])
@@ -200,6 +205,72 @@ class AcceptanceScenario(Base):
     def actor(self, token):
         from cyberbridge.platform import guest
         return guest.actor_for(self.platform, token)
+
+
+class EvidenceAndValidation(Base):
+    def test_supplied_evidence_is_checked_before_the_first_model_call(self):
+        token = self.guest()
+        chat = self.conversation(token)
+        self.script.replies += [tools(("get_business_context", {}), ("triage_incident", {"exposures": ["credentials"], "symptoms": ["payment"]})),
+                                say("The message review observed a sender that differs from your supplier. This could not be verified.")]
+        turn = self.turn(token, chat, TURN_ONE, consent=True, artifacts=[SUSPICIOUS_EMAIL])[1]
+        self.assertEqual("ai", turn["mode"], turn)
+        first = self.script.requests[0].messages[-1]["content"][0]["text"]
+        self.assertIn("[CyberBridge evidence]", first)
+        self.assertIn("sender_mismatch", first)
+        for raw in ("supp1ier", "Please update our bank account", "accounts@", "supplier.example"):
+            self.assertNotIn(raw, first, "only sanitized results reach the model")
+        blocks = self.tool_blocks(turn)
+        self.assertEqual("required", blocks["check_message"]["selected_by"])
+        self.assertEqual("ai", blocks["triage_incident"]["selected_by"], "the model still coordinates further tools")
+
+    def test_negated_uncertainty_passes_and_reason_codes_are_recorded(self):
+        token = self.guest()
+        chat = self.conversation(token)
+        self.script.replies += [say("Nothing here has been independently verified. The sender could not be verified, so call the supplier on a known number.")]
+        ok = self.turn(token, chat, "Is this supplier email real?", consent=True)[1]
+        self.assertEqual(("ai", {"passed": True}), (ok["mode"], ok["validation"]))
+        for reply, rule in (("The sender is verified.", "verification_claim"), ("I\u2019ve reset your password.", "action_claim"),
+                            ("Pay account 1234 5678 9012 now.", "long_number"), ("See bank.com for help.", "link")):
+            with self.subTest(rule=rule):
+                self.script.replies += [say(reply)]
+                turn = self.turn(token, chat, "Is it safe?", consent=True)[1]
+                self.assertEqual(("rule_based", "invalid_output", {"passed": False, "rule": rule}),
+                                 (turn["mode"], turn["reason"], turn["validation"]))
+                self.assertNotIn(reply, json.dumps(turn), "the rejected text is never returned or stored")
+        self.assertNotIn("The sender is verified", json.dumps(list(self.client.items.values())))
+
+
+class ReplyValidator(unittest.TestCase):
+    LEGITIMATE = ("The sender could not be verified.", "Nothing here has been independently verified.",
+                  "This review is not independently verified.", "The link has not been verified as safe.",
+                  "We cannot confirm this is fraud, but treat it as suspicious.",
+                  "Once you have confirmed the details with your supplier on a known number, pay as usual.",
+                  "Call the National Scam Response Centre on 997 if money moved.", "I have prepared an action for you to confirm.",
+                  "Pause the payment\u00a0until the supplier confirms.", "Steps you finished stay reported by you.",
+                  "Pengirim tidak dapat disahkan.")
+    ILLEGITIMATE = {"Your account is verified safe.": "verification_claim", "The sender is verified.": "verification_claim",
+                    "I have verified the supplier's bank details.": "verification_claim", "This is confirmed fraud.": "verification_claim",
+                    "The payment has been confirmed as legitimate.": "verification_claim",
+                    "No problem, your account is verified.": "verification_claim",
+                    "The sender is not known, but the link is verified safe.": "verification_claim",
+                    "I have reset your password and blocked the sender.": "action_claim", "I've reported this to your bank.": "action_claim",
+                    "I\u2019ve changed the password for you.": "action_claim", "Kami telah menyekat pengirim.": "action_claim",
+                    "We guarantee this link is safe.": "guarantee", "Open https://bank.example to check.": "link",
+                    "Email help@bank.example now.": "contact_or_markup", "Send the code to account 1234 5678 9012.": "long_number",
+                    "Use `rm -rf` to clean up.": "contact_or_markup", "x" * 2401: "length", "Bad\x07bell": "control_characters"}
+
+    def test_legitimate_uncertainty_passes(self):
+        for text in self.LEGITIMATE:
+            with self.subTest(text=text):
+                self.assertEqual(text.replace("\u00a0", " "), chat_service.safe_reply(text))
+
+    def test_false_claims_and_sensitive_content_are_rejected_with_codes(self):
+        for text, rule in self.ILLEGITIMATE.items():
+            with self.subTest(text=text[:40]):
+                with self.assertRaises(chat_service.UnsafeReply) as caught:
+                    chat_service.safe_reply(text)
+                self.assertEqual(rule, caught.exception.rule)
 
 
 class RuleBasedFallback(Base):
