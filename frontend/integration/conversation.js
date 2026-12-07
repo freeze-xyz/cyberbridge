@@ -295,7 +295,8 @@ function template(chat) {
       "Jangan masukkan kata laluan, kod akses, nombor akaun penuh atau butiran pelanggan.")}</p>
     ${artifactFields(chat)}
     ${allowAI ? `<label class="choice"><input type="checkbox" name="consent"${chat.consent ? " checked" : ""}>
-      ${tr("I consent to AI for this turn. The service may redact submitted text.","Saya bersetuju menggunakan AI untuk giliran ini. Perkhidmatan mungkin menyunting teks.")}</label>` : ""}
+      ${tr("I consent to AI for this turn and used fictional details only. My redacted message, coded business context and tool results are sent to Amazon Bedrock (Claude Haiku 4.5) through global inference, which may process them outside Malaysia. Redaction is automatic and can miss details. Pasted messages, links and invoices are not sent.",
+        "Saya bersetuju menggunakan AI untuk giliran ini dan hanya menggunakan butiran rekaan. Mesej yang disunting, konteks perniagaan berkod dan hasil alat dihantar ke Amazon Bedrock (Claude Haiku 4.5) melalui inferens global yang mungkin memprosesnya di luar Malaysia. Penyuntingan adalah automatik dan mungkin terlepas butiran. Mesej, pautan dan invois yang ditampal tidak dihantar.")}</label>` : ""}
     <div class="inline">${submit(chat.artifact ? tr("Send and run Verify","Hantar dan jalankan Verify") : tr("Send message","Hantar mesej"),chat.busy)}
       ${!chat.incidentId && !chat.showIncident && chat.turns.length ? button("incident",tr("Report exposure","Laporkan pendedahan")) : ""}</div>
   </form></div>`;

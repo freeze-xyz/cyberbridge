@@ -422,8 +422,10 @@ class ChatService:
         scope = self._scope(actor)
         return {"ai": self._availability(scope), "locales": list(LANGUAGE),
                 "limits": {"message_chars": MAX_MESSAGE, "turns": MAX_TURNS, "artifacts": MAX_ARTIFACTS, "ttl_seconds": TTL},
-                "policy": ("Use fictional details only. Messages are redacted before storage or any model call. Pasted messages, links and "
-                           "invoices are analysed offline and never sent to a model. Changes need your confirmation.")}
+                "policy": ("Use fictional details only. Messages are redacted automatically before storage or any model call; "
+                           "redaction can miss details. With consent, the redacted message, coded business context and tool results go "
+                           "to Amazon Bedrock through global inference, which may process them outside Malaysia. Pasted messages, links "
+                           "and invoices are analysed offline and never sent to a model. Changes need your confirmation.")}
 
     # ----- conversations
     @staticmethod
