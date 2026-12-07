@@ -1,0 +1,383 @@
+"use strict";
+
+// CB_PLAYWRIGHT_MODULE may point to a local playwright-core installation.
+// CB_UI_REPO can point to a staging directory with the Phase 10 backend and this frontend.
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {mkdtemp, mkdir, rm} = require("node:fs/promises");
+const {tmpdir} = require("node:os");
+const path = require("node:path");
+const {chromium} = require(process.env.CB_PLAYWRIGHT_MODULE || "playwright-core");
+
+const baseline = process.env.CB_UI_BASELINE === "1";
+const backend = path.join(process.env.CB_UI_REPO || path.resolve(__dirname,".."),"backend");
+const output = process.env.CB_BROWSER_OUTPUT;
+const sizes = {desktop:{width:1440,height:1000},mobile:{width:390,height:844}};
+const businessName = device => device === "desktop" ? "Fictional Melati Retail" : "Fictional Sena Retail";
+const pages = [
+  ["dashboard",null], ["secure","Business security self-assessment"], ["verify","Verify"],
+  ["recover","Recover"], ["assistant","AI Assistant"], ["assets","Digital Assets"], ["actions","Action Center"],
+  ["settings","Settings"], ["assistant-receptionist","Receptionist"], ["reports","Security report"], ["knowledge","Knowledge library"],
+];
+const button = (page,name) => page.getByRole("button",{name,exact:true}).first();
+const heading = (page,name) => page.getByRole("heading",{name,exact:true}).first().waitFor();
+
+async function startServer(database) {
+  const child = spawn(process.env.CB_PYTHON || "python",["-B","-m","cyberbridge.dev_server","--port","0","--db",database],{
+    cwd:backend,windowsHide:true,
+    env:{...process.env,CB_LIVE_AI:"false",AWS_EC2_METADATA_DISABLED:"true"},
+  });
+  const address = await new Promise((resolve,reject) => {
+    let stderr = "";
+    function finish(error,value) {
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(value);
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(new Error("The loopback server did not start"));
+    },15000);
+    child.stderr.on("data",chunk => { stderr += chunk; });
+    child.stdout.on("data",chunk => {
+      const url = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+      if (url) finish(null,url);
+    });
+    child.once("error",finish);
+    child.once("exit",code => finish(new Error(`Server exited (${code}): ${stderr}`)));
+  });
+  return {child,address};
+}
+
+async function capture(page,device,name) {
+  await checkWidth(page,`${device} ${name}`);
+  if (output) await page.screenshot({path:path.join(output,`${device}-${name}.png`),animations:"disabled",
+    fullPage:["landing","reports","report-ms"].includes(name)});
+}
+
+async function checkWidth(page,label) {
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true,`${label} horizontal overflow`);
+}
+
+async function onboard(page,address,device,writes) {
+  await page.goto(`${address}/#sign-in`);
+  await page.getByRole("button",{name:new RegExp(device === "desktop" ? "Meranti Studio" : "Selat Trading")}).first().click();
+  await heading(page,"Set up your business");
+  await page.getByLabel("Business name").fill(businessName(device));
+  await page.getByLabel("Business type").selectOption("Retail");
+  await page.getByLabel("Business size").selectOption({label:"2–10 people"});
+  await button(page,"Continue").click();
+  await page.getByRole("checkbox",{name:"Website",exact:true}).check();
+  await page.getByLabel("Business website").fill("melati.example");
+  await page.getByLabel("Business email platform").selectOption("Google Workspace");
+  await page.getByLabel("Cloud storage platform").selectOption("Google Drive");
+  await button(page,"Continue").click();
+  await page.getByLabel("Employee accounts").selectOption("Individual accounts");
+  await page.getByLabel("Backup practices").selectOption("Unsure");
+  const name = page.locator('[name="extra_label"]');
+  const kind = page.locator('[name="extra_kind"]');
+  await name.fill("Fictional checkout tablet");
+  await page.evaluate(() => document.querySelector('[name="extra_label"]').scrollIntoView({block:"center"}));
+  await capture(page,device,"onboarding");
+  if (!baseline) {
+    await button(page,"Create workspace").click();
+    assert.equal(await kind.evaluate(field => field.validity.valueMissing),true);
+    assert.equal(writes.length,0);
+  }
+  if (!baseline) {
+    await button(page,"Clear extra asset").click();
+    await kind.selectOption("device");
+    await button(page,"Create workspace").click();
+    assert.equal(await name.evaluate(field => field.validity.valueMissing),true);
+    await name.fill("    ");
+    await button(page,"Create workspace").click();
+    assert.equal(writes.length,0);
+    await button(page,"Back").click();
+    await button(page,"Continue").click();
+    assert.equal(await kind.inputValue(),"device");
+    await button(page,"Clear extra asset").click();
+  }
+  if (device === "desktop") {
+    await name.fill("Fictional checkout tablet");
+    await kind.selectOption("device");
+  } else if (baseline) {
+    await name.fill("");
+  }
+  if (!baseline && device === "desktop") {
+    // Send one incomplete pair to the real server, bypassing native validation for this case.
+    await page.route("**/api/onboarding", route => {
+      const payload = route.request().postDataJSON();
+      return route.continue({postData:JSON.stringify({...payload,assets:[{label:"Fictional checkout tablet",kind:""}]})});
+    },{times:1});
+    await button(page,"Create workspace").click();
+    await page.locator("#extra-kind-error").getByText(/Choose a type for the extra asset/).waitFor();
+    assert.equal(await kind.getAttribute("aria-invalid"),"true");
+    assert.equal(await kind.evaluate(field => field === document.activeElement),true);
+  }
+  await button(page,"Create workspace").click();
+  await heading(page,businessName(device));
+  if (!baseline) assert.deepEqual(writes.at(-1).assets,device === "desktop" ?
+    [{label:"Fictional checkout tablet",kind:"device"}] : [{label:"",kind:""}]);
+}
+
+async function makeFinding(page,address) {
+  await page.goto(`${address}/#secure`);
+  await heading(page,"Business security self-assessment");
+  for (const question of await page.locator("fieldset.question").all()) {
+    const name = await question.locator("input").first().getAttribute("name");
+    await question.locator(`input[value=${name === "mfa" ? "no" : "yes"}]`).check();
+  }
+  await button(page,"Save assessment").click();
+  await page.getByText("Assessment saved. Results are self-reported.",{exact:true}).waitFor();
+}
+
+async function checkContrast(page) {
+  const samples = await page.evaluate(() => {
+    const tokens = getComputedStyle(document.documentElement);
+    const pairs = [["--ink","--bg"],["--muted","--bg"],["--accent","--surface"],
+      ["--accent-ink","--accent"],["--priority-high","--priority-high-bg"],["--priority-medium","--priority-medium-bg"]];
+    const luminance = token => {
+      const hex = tokens.getPropertyValue(token).trim().slice(1);
+      const rgb = hex.length === 3 ? [...hex].map(digit => digit.repeat(2)) : hex.match(/.{2}/g);
+      return rgb.map(channel => parseInt(channel,16)/255)
+        .map(value => value <= 0.04045 ? value/12.92 : ((value+0.055)/1.055)**2.4)
+        .reduce((total,value,index) => total + value*[0.2126,0.7152,0.0722][index],0);
+    };
+    return pairs.map(pair => {
+      const [lighter,darker] = pair.map(luminance).sort((a,b) => b-a);
+      return [pair.join(" / "),(lighter+0.05)/(darker+0.05)];
+    });
+  });
+  for (const [label,ratio] of samples) assert.ok(ratio >= 4.5,`${label} contrast is ${ratio.toFixed(2)}:1`);
+}
+
+async function exerciseIntelligence(page,address,device) {
+  await page.goto(`${address}/#assistant-receptionist`);
+  await heading(page,"Receptionist");
+  const rawMessage = "We already paid RM5000 to a new supplier account. Fictional marker 7QT";
+  await page.getByLabel("What happened?").fill(rawMessage);
+  await button(page,"Get guidance").click();
+  await heading(page,"Act now");
+  assert.equal(await page.locator(".urgent-guidance").evaluate(block => block === document.activeElement),true);
+  const result = page.locator("#reception-result");
+  assert.match(await result.textContent(),/997/);
+  assert.doesNotMatch(await result.textContent(),/Fictional marker 7QT/);
+  assert.equal(await page.getByLabel("What happened?").inputValue(),"");
+  assert.equal(await result.locator("h3").first().textContent(),"Act now");
+  assert.equal(await result.getByRole("link",{name:"Report an incident"}).getAttribute("href"),"#recover-new");
+  await capture(page,device,"receptionist-urgent");
+  await page.getByLabel("Language / Bahasa").selectOption("ms");
+  await heading(page,"Penyambut tetamu");
+  await page.getByLabel("Apakah yang berlaku?").fill("Akaun e-mel kami telah digodam");
+  await button(page,"Dapatkan panduan").click();
+  await heading(page,"Bertindak sekarang");
+  assert.match(await result.textContent(),/mendesak/);
+
+  await page.goto(`${address}/#knowledge`);
+  await heading(page,"Pustaka pengetahuan");
+  await page.getByRole("link",{name:"Turn on a second sign-in step",exact:true}).waitFor();
+  await page.getByLabel("Kata carian").fill("backup restore");
+  await page.getByLabel("Perkhidmatan",{exact:true}).selectOption("secure");
+  await button(page,"Cari").click();
+  const match = page.locator("#knowledge-matches").getByRole("link",{name:"Buat sandaran dan uji pemulihan"});
+  await match.click();
+  await heading(page,"Buat sandaran dan uji pemulihan");
+  await heading(page,"Langkah yang perlu diambil");
+  assert.equal(await page.locator("article ol").getAttribute("lang"),"en");
+  await page.reload();
+  assert.equal(await page.locator("html").getAttribute("lang"),"ms-MY");
+  await page.goto(`${address}/#settings`);
+  await heading(page,"Tetapan");
+  await page.getByLabel("Language / Bahasa").selectOption("en");
+  await page.goto(`${address}/#knowledge-mfa-basics`);
+  await heading(page,"Turn on a second sign-in step");
+  const reference = page.locator("article a[target='_blank']").first();
+  assert.equal(await reference.getAttribute("rel"),"noopener noreferrer");
+  assert.match(await reference.getAttribute("href"),/^https:\/\/(?:knowledge\.workspace\.google\.com|learn\.microsoft\.com)\//);
+}
+
+async function createLinkedRecords(page,address) {
+  await page.goto(`${address}/#verify`);
+  await page.getByLabel("Sender address").fill("synthetic@relay.example");
+  await page.getByLabel("Message content").fill("Privacy marker 9PT: please share your OTP.");
+  await page.getByRole("checkbox",{name:"Google Workspace",exact:true}).check();
+  await button(page,"Review and save").click();
+  await heading(page,"For your business");
+  await page.getByRole("link",{name:"Report exposure in Recover",exact:true}).click();
+  await page.getByRole("checkbox",{name:"Sign-in details were shared",exact:true}).check();
+  await page.getByRole("checkbox",{name:/My business is reporting/}).check();
+  await button(page,"Create incident plan").click();
+  await heading(page,"Recovery checklist");
+  await page.goto(`${address}/#secure`);
+  await button(page,"Explain my records").click();
+  const explanation = page.locator("[data-specialist-result]");
+  await explanation.getByRole("heading",{name:"Connections across services"}).waitFor();
+  const connection = explanation.locator(".connection-item").filter({hasText:/Requests for sign-in details/});
+  assert.match(await connection.textContent(),/Self-reported/);
+  assert.match(await connection.textContent(),/Observed/);
+  assert.match(await connection.textContent(),/Reported by your business/);
+  const first = explanation.locator(".ranked-list > li").first();
+  assert.match(await first.textContent(),/Contain:/);
+  assert.match(await first.getByRole("link",{name:"Open next step"}).getAttribute("href"),/^#recover-case-incident-/);
+  await page.goto(`${address}/#actions`);
+  await page.getByText("An open incident was reported.",{exact:true}).waitFor();
+  await page.goto(`${address}/#secure-website`);
+  await heading(page,"Check the demonstration website");
+  await page.getByRole("checkbox",{name:/I authorize a read-only check/}).check();
+  await button(page,"Run website check").click();
+  await page.getByText("Demonstration observations saved.",{exact:true}).waitFor();
+  await page.goto(`${address}/#assistant`);
+  await heading(page,"Synthetic specialist demonstration");
+  await page.getByLabel("Scenario",{exact:true}).selectOption("account_exposure");
+  await button(page,"Run scenario").click();
+  await heading(page,"Rule-based baseline");
+  assert.equal(await page.locator('input[name="approved"]').count(),0);
+}
+
+async function verifyReport(page,address,device) {
+  await page.goto(`${address}/#reports`);
+  await heading(page,"Security report");
+  assert.equal(await button(page,"Print / Save as PDF").isVisible(),false);
+  await button(page,"Generate report").click();
+  const sheet = page.locator(".report-sheet");
+  await sheet.getByRole("heading",{name:businessName(device),exact:true}).waitFor();
+  assert.match(await sheet.textContent(),/Nothing in this report has been independently verified/);
+  assert.match(await sheet.textContent(),/Self-reported/);
+  assert.doesNotMatch(await sheet.textContent(),/Privacy marker 9PT|synthetic@relay\.example|Fictional marker 7QT/);
+  if (device === "desktop") {
+    assert.match(await sheet.textContent(),/Practice website results/);
+    assert.match(await sheet.textContent(),/Observed in submitted fields/);
+    assert.match(await sheet.textContent(),/Contain:/);
+  } else {
+    assert.doesNotMatch(await sheet.textContent(),/Fictional Melati Retail|Practice website results|Contain:/);
+    await page.getByLabel("Language / Bahasa").selectOption("ms");
+    await heading(page,"Laporan keselamatan");
+    await button(page,"Jana laporan").click();
+    await sheet.getByRole("heading",{name:"Ringkasan ruang kerja"}).waitFor();
+    await capture(page,device,"report-ms");
+    await page.getByLabel("Language / Bahasa").selectOption("en");
+    await button(page,"Generate report").click();
+    await sheet.waitFor();
+  }
+  if (device === "desktop") {
+    await page.evaluate(() => { window.print = () => { document.body.dataset.printRequested = "yes"; }; });
+    await button(page,"Print / Save as PDF").click();
+    assert.equal(await page.locator("body").getAttribute("data-print-requested"),"yes");
+    await page.emulateMedia({media:"print"});
+    assert.equal(await button(page,"Generate report").isVisible(),false);
+    assert.equal(await page.getByRole("navigation",{name:"Workspace",exact:true}).isVisible(),false);
+    assert.ok((await page.pdf(output ? {path:path.join(output,"synthetic-security-report.pdf")} : {})).length > 1000);
+    await page.emulateMedia({media:"screen"});
+  }
+  await capture(page,device,"reports");
+}
+
+async function inspectDevice(browser,address,device) {
+  const page = await browser.newPage({viewport:sizes[device]});
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  const writes = [];
+  page.on("pageerror",error => errors.push(error.message));
+  await page.route("**/*",route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== address) {
+      errors.push(`Unexpected off-origin request: ${url.origin}`);
+      return route.abort();
+    }
+    if (url.pathname === "/api/ai/scenario" && request.method() === "POST" && request.postDataJSON().mode !== "rule_based") {
+      errors.push("Unexpected live scenario request");
+      return route.abort();
+    }
+    if (url.pathname === "/api/onboarding" && request.method() === "POST") writes.push(request.postDataJSON());
+    return route.continue();
+  });
+  try {
+    await page.goto(address);
+    await page.getByRole("heading",{level:1}).waitFor();
+    await capture(page,device,"landing");
+    if (!baseline) {
+      await checkContrast(page);
+      await page.setViewportSize({width:320,height:760});
+      await checkWidth(page,"320px landing");
+      await page.setViewportSize(sizes[device]);
+    }
+    await onboard(page,address,device,writes);
+    await makeFinding(page,address);
+    for (const [route,title] of pages.slice(0,baseline ? 8 : pages.length)) {
+      await page.goto(`${address}/#${route}`);
+      await heading(page,title || businessName(device));
+      await capture(page,device,route);
+      if (!baseline) {
+        await page.setViewportSize({width:320,height:760});
+        await checkWidth(page,`320px ${route}`);
+        await page.setViewportSize(sizes[device]);
+      }
+      if (route === "dashboard") await page.getByText("Self-reported",{exact:true}).first().waitFor();
+    }
+    if (!baseline) {
+      await exerciseIntelligence(page,address,device);
+      if (device === "desktop") await createLinkedRecords(page,address);
+      await verifyReport(page,address,device);
+      await page.setViewportSize({width:320,height:760});
+      await capture(page,device,"report-narrow");
+      await button(page,"Workspace navigation").click();
+      assert.equal(await button(page,"Workspace navigation").getAttribute("aria-expanded"),"true");
+      await page.keyboard.press("Escape");
+      assert.equal(await button(page,"Workspace navigation").getAttribute("aria-expanded"),"false");
+      assert.equal(await button(page,"Workspace navigation").evaluate(control => control === document.activeElement),true);
+      await page.getByRole("link",{name:"Skip to content"}).focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await page.locator("main").evaluate(main => main === document.activeElement),true);
+    }
+    await page.setViewportSize(sizes[device]);
+    await page.goto(`${address}/#dashboard`);
+    await heading(page,businessName(device));
+    await button(page,"Switch to dark theme").click();
+    await capture(page,device,"dark-dashboard");
+    if (!baseline) await checkContrast(page);
+    await page.reload();
+    assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
+    await page.goto(`${address}/#settings`);
+    await heading(page,"Settings");
+    if (!baseline) {
+      await page.getByRole("radio",{name:"Light",exact:true}).check();
+      assert.equal(await page.locator("html").getAttribute("data-theme"),"light");
+    }
+    await button(page,"Sign out").click();
+    await heading(page,"Sign in to CyberBridge");
+    if (!baseline) {
+      await page.goto(`${address}/#reports`);
+      await heading(page,"Sign in to CyberBridge");
+      assert.equal(await page.locator(".report-sheet").count(),0);
+    }
+    assert.deepEqual(errors,[]);
+    console.log(`PASS ${device} (${sizes[device].width}px): ${baseline ? "8 baseline routes" : "11 workspace routes, receptionist, knowledge, priorities, scoped reports and language"}, onboarding, assessment, theme and sign-out`);
+  } finally {
+    await page.close();
+  }
+}
+
+async function main() {
+  const scratch = await mkdtemp(path.join(tmpdir(),"cyberbridge-phase11-"));
+  let browser;
+  let server;
+  try {
+    if (output) await mkdir(output,{recursive:true});
+    server = await startServer(path.join(scratch,"synthetic.sqlite3"));
+    browser = await chromium.launch({executablePath:process.env.CB_CHROME || undefined,headless:true,
+      args:["--disable-background-networking","--disable-crash-reporter"]});
+    console.log(`Chromium ${browser.version()}`);
+    for (const device of Object.keys(sizes)) await inspectDevice(browser,server.address,device);
+  } finally {
+    if (browser) await browser.close();
+    if (server?.child.exitCode === null) {
+      const stopped = new Promise(resolve => server.child.once("exit",resolve));
+      server.child.kill();
+      await stopped;
+    }
+    await rm(scratch,{recursive:true,force:true});
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
