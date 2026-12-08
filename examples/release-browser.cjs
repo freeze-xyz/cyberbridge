@@ -35,14 +35,22 @@ async function send(page,message,{consent = true,artifact,fields = {},checks = {
   const before = await page.locator(".conversation-exchange").count();
   await page.locator("[data-chat-form=message] [name=question]").fill(message);
   if (artifact) {
+    await page.locator('[data-chat-panel="evidence"] summary').click();
     await page.locator("[data-chat-artifact]").selectOption(artifact);
     for (const [name,value] of Object.entries(fields)) await page.locator(`[name=${name}]`).fill(value);
     for (const name of Object.keys(checks)) await page.locator(`[name=${name}]`).check();
+    await page.locator('[data-chat-action="use-evidence"]').click();
   }
-  if (consent) await page.getByLabel(/I consent to AI|Saya bersetuju/).check();
+  if (consent) {
+    await page.locator('[data-chat-panel="consent"] summary').click();
+    await page.locator('[name="consent"]').check();
+    await page.locator('[data-chat-action="use-consent"]').click();
+  }
   await page.locator("[data-chat-form=message] button[type=submit]").click();
   await page.waitForFunction(count => document.querySelectorAll(".conversation-exchange").length > count && !document.querySelector(".cb-chat-main [role=status].notice"),before);
-  return page.locator(".conversation-exchange").last();
+  const turn = page.locator(".conversation-exchange").last();
+  for (const disclosure of await turn.locator(".cb-chat-tool summary").all()) await disclosure.click();
+  return turn;
 }
 
 async function primaryScenario(browser) {
@@ -58,6 +66,10 @@ async function primaryScenario(browser) {
     {artifact:"message",fields:{sender:"ap@pay-supp1ier.example",subject:"Urgent bank update",trusted_domain:"supplier.example",
       body:"Update our bank account today. Enter your email password to confirm."}});
   const text = await turn.innerText();
+  assert.equal(await page.evaluate(() => {
+    const dock = document.querySelector(".cb-chat-dock").getBoundingClientRect();
+    return dock.top >= 0 && dock.bottom <= innerHeight && scrollY === 0 && document.querySelector(".app-shell").scrollTop === 0;
+  }),true,"expanding a long evidence result keeps the desktop composer in view");
   // 1. Emergency guidance first, code-owned.
   assert.match(text,/What to do now[\s\S]*change the password[\s\S]*AI-generated response/);
   // 2-4. Real tool runs and observed indicators with limitations, then the contextual solution.
@@ -68,7 +80,7 @@ async function primaryScenario(browser) {
   assert.match(text,/this looks like Business email or account compromise/);
   assert.match(text,/Your records show a gap in mfa/);
   assert.match(text,/Redacted by the service · link × 1/);
-  assert.match(text,/You\s*·\s*[^\n]*\[link a1\]/i,"the stored, redacted text is what the transcript shows");
+  assert.match(text,/You\s*[^\n]*\[link a1\]/i,"the stored, redacted text is what the transcript shows");
   // 5. No write before confirmation.
   assert.equal((await api(page,"/api/recover")).response.incidents.length,0);
   await shoot(page,"02-investigation-desktop.png");
@@ -94,6 +106,7 @@ async function primaryScenario(browser) {
   assert.equal(await reassess.count(),1,"the newer reassessment superseded the follow-up");
   assert.equal(await reassess.locator("select[name=mfa]").inputValue(),"yes");
   await shoot(page,"03-actions-desktop.png");
+  await reassess.getByText("Review reassessment answers",{exact:true}).click();
   await reassess.getByRole("button",{name:"Confirm action"}).click();
   await page.getByText("Action confirmed.",{exact:true}).waitFor();
   const mfa = (await api(page,"/api/secure")).secure.issues.find(item => item.key === "mfa");
@@ -107,6 +120,11 @@ async function primaryScenario(browser) {
   assert.match(report,/Conversation evidence links[\s\S]*Recover incident/);
   assert.match(report,/Business email or account compromise/);
   await shoot(page,"04-report-desktop.png");
+  await page.emulateMedia({media:"print"});
+  assert.equal(await sheet.isVisible(),true);
+  assert.equal(await page.locator("[data-chat-form=message]").isVisible(),false);
+  await page.pdf({path:path.join(output,"report-print.pdf"),preferCSSPageSize:true});
+  await page.emulateMedia({media:"screen"});
   assert.doesNotMatch((await page.locator("#main-content").innerText()).replace(/Nothing in this report has been independently verified/g,""),FALSE_CLAIM);
   // Guest reload and conversation continuity.
   const business = await page.evaluate(() => state.workspace.profile.business_id);
@@ -141,7 +159,7 @@ async function fallbacks(page) {
   await control({per_workspace:1});
   await page.reload();
   await page.getByText(/Rule-based guidance · AI allowance used up/).waitFor();
-  assert.equal(await page.getByLabel(/I consent to AI/).count(),0);
+  assert.equal(await page.locator('[data-chat-panel="consent"]').count(),0);
   turn = await send(page,"We shared our password",{consent:false});
   assert.match(await turn.innerText(),/Rule-based response[\s\S]*AI allowance used up/);
   await control({per_workspace:8});
@@ -193,6 +211,106 @@ async function invoiceOnly(browser) {
   console.log("PASS scenario 3 (invoice comparison only): observed field change, no emergency, no card, no incident");
 }
 
+async function usability(browser) {
+  const {page,context,writes,errors} = await visitor(browser,{width:1440,height:900},"usability");
+  const question = page.getByRole("textbox",{name:"What happened?"});
+  await page.getByRole("heading",{name:"How can we help?",exact:true}).waitFor();
+  await shoot(page,"07-welcome-desktop.png");
+  const startingWrites = writes.length;
+  const startingCalls = (await control({})).calls;
+  for (const [mode,prompt] of [
+    ["Secure","Help me improve my website security."],
+    ["Verify","Compare supplier payment details."],
+    ["Recover","I cannot access my business files."],
+  ]) {
+    await page.getByRole("navigation",{name:"Workspace"}).getByRole("link",{name:mode,exact:true}).click();
+    await page.getByRole("heading",{name:mode,exact:true}).waitFor();
+    assert.equal(await page.locator("#assessment,#verify-report,#incident-report").count(),0);
+    await named(page,prompt).click();
+    assert.equal(await question.inputValue(),prompt);
+    assert.equal(writes.length,startingWrites);
+  }
+  assert.equal((await control({})).calls,startingCalls);
+  await named(page,"New conversation").click();
+  await page.getByRole("heading",{name:"How can we help?",exact:true}).waitFor();
+  assert.equal(await question.inputValue(),"");
+  await question.fill("Can you scan my business website");
+  await question.press("Shift+Enter");
+  assert.match(await question.inputValue(),/\n/);
+  assert.equal(writes.length,startingWrites);
+
+  let release;
+  const inFlight = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/guest/chat/conversations/*/turns",async route => {
+    assert.equal(route.request().postDataJSON().consent,false);
+    await inFlight;
+    const response = await route.fetch();
+    const turn = await response.json();
+    // Renderer-only test. The real backend rejects markup before AI text is returned.
+    turn.blocks[0].text = "## First step\n**Check the source**\n- Use a trusted contact\n1. Save evidence\n<img src=x onerror=alert(1)>\n<script>window.executed=true</script>\n[unsafe](javascript:alert(1))";
+    turn.follow_up = {question:"Who can confirm the source?",options:["I can ask my provider"]};
+    await route.fulfill({response,json:turn});
+  },{times:1});
+  await question.press("Enter");
+  await page.getByRole("status").filter({hasText:"Working on your request"}).waitFor();
+  assert.equal(await named(page,"Send message").isDisabled(),true);
+  release();
+  const reply = page.locator(".cb-chat-reply").last();
+  await reply.getByRole("heading",{name:"First step"}).waitFor();
+  assert.equal(await reply.locator("strong").innerText(),"Check the source");
+  assert.equal(await reply.locator("ul li").count(),1);
+  assert.equal(await reply.locator("ol li").count(),1);
+  assert.equal(await reply.locator("script,img,a").count(),0);
+  assert.match(await reply.innerText(),/<img src=x/);
+  await page.getByText(/does not visit or scan your business website/).waitFor();
+  const afterReply = writes.length;
+  await named(page,"I can ask my provider").click();
+  assert.equal(await question.inputValue(),"I can ask my provider");
+  assert.equal(writes.length,afterReply);
+  assert.equal(await page.locator("input[type=file]").count(),0);
+  assert.equal((await control({})).calls,startingCalls);
+  for (const route of ["secure","verify","recover","assistant","assistant-receptionist","reports","dashboard","settings","history"]) {
+    await page.goto(`${origin}/#${route}`);
+    await page.locator(".app-shell #main-content h1").waitFor();
+  }
+  await page.getByRole("link",{name:"Resume conversation"}).click();
+  await page.getByRole("heading",{name:"Business security conversation"}).waitFor();
+  assert.equal(await page.locator(".cb-chat-turn").count(),1);
+  assert.deepEqual(errors,[]);
+  await context.close();
+
+  const mobile = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
+  await mobile.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const phone = await mobile.newPage();
+  await phone.goto(`${origin}/#conversation-verify`);
+  await phone.getByRole("heading",{name:"What would you like to check?"}).waitFor();
+  await named(phone,"Switch to light theme").click();
+  assert.equal(await phone.locator("html").getAttribute("data-theme"),"light");
+  await shoot(phone,"08-verify-mobile-light.png");
+  await named(phone,"Check a suspicious link.").click();
+  await phone.getByText("Add evidence",{exact:true}).click();
+  await phone.locator("[data-chat-artifact]").selectOption("url");
+  await phone.getByLabel("Redacted address").fill("https://example.test/account");
+  await shoot(phone,"09-evidence-mobile-light.png");
+  await phone.getByLabel("Redacted address").press("Escape");
+  assert.equal(await phone.locator('[data-chat-panel="evidence"]').getAttribute("open"),null);
+  await phone.locator('[data-chat-panel="evidence"] summary').click();
+  await named(phone,"Use this evidence").click();
+  await named(phone,"Send message").click();
+  await phone.getByText("Verify · link structure · Completed",{exact:true}).waitFor();
+  await phone.locator(".cb-chat-tool summary").first().click();
+  assert.equal(await phone.locator("input[type=file]").count(),0);
+  await phone.setViewportSize({width:320,height:700});
+  const bounds = await phone.locator(".cb-chat-dock").boundingBox();
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 700);
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+  await named(phone,"Workspace navigation").click();
+  await phone.getByRole("link",{name:"Reports",exact:true}).click();
+  await phone.getByRole("heading",{name:"Security report",exact:true}).waitFor();
+  await mobile.close();
+  console.log("PASS usability: mode starters save drafts without sending, keyboard input, genuine pending state, safe Markdown, unsupported capability messaging, manual routes, and persistent mobile composer at 320–390px");
+}
+
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CB_CHROME,headless:true});
   try {
@@ -204,6 +322,7 @@ async function invoiceOnly(browser) {
     await primary.context.close();
     await ransomwareMalay(browser,primary);
     await invoiceOnly(browser);
+    await usability(browser);
     console.log("PASS integrated release browser check");
   } finally {
     await browser.close();
