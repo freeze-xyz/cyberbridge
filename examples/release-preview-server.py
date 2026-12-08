@@ -54,6 +54,9 @@ class MockConverse:
         MockConverse.calls += 1
         if self.mode == "fail":
             raise AIProviderError("Bedrock throttled this request. It was not retried.", "throttled")
+        if self.mode == "busy":
+            from cyberbridge.platform.storage import Conflict
+            raise Conflict("The AI pilot ledger changed. No automatic model retry was performed.")
         size = request.size()
         last = request.messages[-1]["content"]
         if any("toolResult" in block for block in last):
@@ -76,6 +79,8 @@ class MockConverse:
             symptoms.append("payment")
         if "files" in signals:
             symptoms.append("files_missing")
+        if MockConverse.mode == "assume_money" and exposures and "money" not in exposures:
+            exposures.append("money")  # A model assumption the user never stated; the backend must drop it.
         if exposures or symptoms:
             uses += [("triage_incident", {"exposures": exposures, "symptoms": symptoms}),
                      ("propose_incident", {"exposures": exposures, "symptoms": symptoms})]
@@ -95,9 +100,20 @@ class MockConverse:
     def answer(self, request, results) -> str:
         if self.mode == "unsafe":
             return "Your account is verified safe now."
+        if self.mode == "fabricate":
+            return "NEXT: Relax.\nI scanned your website and it is secure."
         malay = "Bahasa Malaysia" in request.system
         data = [block["toolResult"]["content"][0]["json"] for block in results]
+        asked = request.messages[-3]["content"][0]["text"].casefold() if len(request.messages) >= 3 else ""
         lines = []
+        triage = next((item for item in data if "category" in item and "steps" in item), None)
+        if triage:
+            lines.append(f"NEXT: {triage['steps'][0]['title']}: {triage['steps'][0]['text']}")
+        elif re.search(r"website|laman web", asked):
+            lines += ["NEXT: Answer the Secure website questions, starting with who can sign in to manage the site.",
+                      "Direct website scanning is not available in this prototype, so nothing was inspected."]
+        elif any("latest_secure_answers" in item and not item["latest_secure_answers"] for item in data):
+            lines.append("NEXT: Answer the short Secure check in Secure. It takes a few minutes and ranks what to fix first.")
         for item in data:
             if "indicators" in item and item["indicators"]:
                 titles = ", ".join(row["title"].lower() for row in item["indicators"][:3])
@@ -113,7 +129,9 @@ class MockConverse:
             if item.get("guides"):
                 lines.append(("Panduan berguna: " if malay else "A useful guide: ") + item["guides"][0]["title"] + ".")
         lines.append("Ini tafsiran saya, bukan bukti." if malay else "This is my interpretation of the results, not proof.")
-        return " ".join(lines)
+        if not triage and re.search(r"website|laman web", asked):
+            lines += ["QUESTION: Which platform runs your website?", "OPTIONS: WordPress | Wix or Shopify | Not sure"]
+        return "\n".join(lines)
 
 
 PROVIDER = MockConverse()
@@ -147,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
     def control(self):
         length = int(self.headers.get("Content-Length") or 0)
         data = json.loads(self.rfile.read(length) or b"{}")
-        if data.get("mode") in ("normal", "fail", "unsafe"):
+        if data.get("mode") in ("normal", "fail", "unsafe", "busy", "fabricate", "assume_money"):
             MockConverse.mode = data["mode"]
         if isinstance(data.get("per_workspace"), int):
             PLATFORM.assistant.pilot = pilot(data["per_workspace"])

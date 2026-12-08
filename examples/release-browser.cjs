@@ -214,7 +214,7 @@ async function invoiceOnly(browser) {
 async function usability(browser) {
   const {page,context,writes,errors} = await visitor(browser,{width:1440,height:900},"usability");
   const question = page.getByRole("textbox",{name:"What happened?"});
-  await page.getByRole("heading",{name:"How can we help?",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"How can we help protect your business?",exact:true}).waitFor();
   await shoot(page,"07-welcome-desktop.png");
   const startingWrites = writes.length;
   const startingCalls = (await control({})).calls;
@@ -231,8 +231,9 @@ async function usability(browser) {
     assert.equal(writes.length,startingWrites);
   }
   assert.equal((await control({})).calls,startingCalls);
+  await page.getByRole("link",{name:"All topics",exact:true}).click();
   await named(page,"New conversation").click();
-  await page.getByRole("heading",{name:"How can we help?",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"How can we help protect your business?",exact:true}).waitFor();
   assert.equal(await question.inputValue(),"");
   await question.fill("Can you scan my business website");
   await question.press("Shift+Enter");
@@ -283,7 +284,7 @@ async function usability(browser) {
   await mobile.route("**/*",route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const phone = await mobile.newPage();
   await phone.goto(`${origin}/#conversation-verify`);
-  await phone.getByRole("heading",{name:"What would you like to check?"}).waitFor();
+  await phone.getByRole("heading",{name:"What would you like to investigate?"}).waitFor();
   await named(phone,"Switch to light theme").click();
   assert.equal(await phone.locator("html").getAttribute("data-theme"),"light");
   await shoot(phone,"08-verify-mobile-light.png");

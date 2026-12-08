@@ -14,19 +14,26 @@ SECRET_WORDS = (r"(?:passwords?|passcodes?|log ?in details|sign.in details|crede
 # Emergency signals checked before routing. Each maps to Recover playbook exposures/symptoms.
 # Ransomware needs ransom or encryption wording. Files that cannot be opened alone are a file problem.
 EMERGENCIES = (
-    ("money", r"\b(?:sent|transferred|paid|moved|wired)\b.{0,40}\b(?:money|funds|payment|rm\s?\d|ringgit)|\balready paid\b|"
-              r"\b(?:wang|duit)\b.{0,30}\b(?:dipindahkan|dihantar|dibayar)\b|\btelah (?:dibayar|bayar)\b", (("money",), ())),
+    # "Sent ... payment instructions/details/request" is information about a payment, not money that moved.
+    ("money", r"\b(?:sent|transferred|paid|moved|wired)\b.{0,40}\b(?:money|funds|"
+              r"payment(?!\s+(?:instructions?|details|requests?|links?|updates?|reminders?|information|info|notices?|forms?|"
+              r"methods?|terms|changes?|advice))|rm\s?\d|ringgit)|\balready paid\b|"
+              r"\b(?:wang|duit)\b.{0,30}\b(?:dipindahkan|dihantar|dibayar)\b|\btelah (?:dibayar|bayar|membayar)\b|"
+              r"\bpaid (?:a |the |to (?:a |the )?)?(?:scammer|fraudster|fake (?:supplier|account|invoice))|"
+              r"\b(?:membayar|bayar) (?:kepada )?penipu\b", (("money",), ())),
     ("encryption", r"\b(?:ransom(?:ware)?|encrypted|encryption|disulitkan|tebusan)\b", ((), ("encryption",))),
-    ("credentials", r"\b(?:entered|typed|shared|gave|keyed in|put|submitted|leaked|stolen|phished|exposed)\b.{0,40}\b" + SECRET_WORDS +
+    ("credentials", r"\b(?:entered|typed|shared|gave|keyed in|put|submitted|leaked|stolen|stole|steals?|stealing|got hold of|"
+                    r"phished|exposed)\b.{0,40}\b" + SECRET_WORDS +
                     r"|\b" + SECRET_WORDS + r"\b.{0,30}\b(?:leaked|stolen|exposed|was shared|were shared|compromised)\b"
-                    r"|\b(?:masukkan|memasukkan|dimasukkan|kongsi|terkongsi|berkongsi|beri|memberi|bocor|dicuri)\b.{0,40}\b" + SECRET_WORDS +
+                    r"|\b(?:masukkan|memasukkan|dimasukkan|kongsi|terkongsi|berkongsi|beri|memberi|bocor|dicuri|mencuri)\b.{0,40}\b" + SECRET_WORDS +
                     r"|\b" + SECRET_WORDS + r"\b.{0,30}\b(?:bocor|dicuri|terdedah|dikongsi)\b", (("credentials",), ())),
     ("account", r"\b(?:hacked|taken over|someone (?:else )?(?:logged|signed) in|locked out|cannot (?:log|sign) in|can't (?:log|sign) in|"
                 r"godam|digodam|terkunci|tidak boleh log masuk)\b", (("account",), ("login",))),
     ("data", r"\b(?:data (?:leak|breach|exposed)|customer data (?:was )?(?:leaked|exposed|shared)|data (?:pelanggan )?(?:bocor|terdedah))\b",
              (("data",), ("data_shared",))),
-    ("files", r"\b(?:files? (?:are |is )?(?:locked|missing|gone|deleted)|cannot open (?:any|our|my) files|can't open (?:any|our|my) files|"
-              r"fail (?:hilang|tidak boleh dibuka|dikunci))\b", (("files",), ("files_missing",))),
+    ("files", r"\b(?:files? (?:are |is )?(?:locked|missing|gone|deleted)|(?:cannot|can't|unable to) (?:open|access|reach) "
+              r"(?:any |our |my |the )?(?:\w+ )?files|fail (?:hilang|tidak boleh dibuka|dikunci)|"
+              r"tidak (?:dapat|boleh) (?:mengakses|membuka|buka) fail)\b", (("files",), ("files_missing",))),
 )
 INCIDENT_WORDS = (r"\b(?:incident|breach(?:ed)?|attack(?:ed)?|compromised|defaced|stolen|ransomware|insiden|diserang|dicuri|"
                   r"pencerobohan)\b")

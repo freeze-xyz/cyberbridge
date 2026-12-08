@@ -43,6 +43,24 @@ class CredentialExposure(unittest.TestCase):
         self.assertIn("ransomware", [item.id for item in knowledge.for_codes(["encryption"])])
 
 
+class RecoverStarterPrompts(unittest.TestCase):
+    def test_every_recover_starter_raises_its_emergency_signal(self):
+        cases = {"Someone stole my password.": "credentials", "Someone stole my business email password": "credentials",
+                 "I think I paid a scammer.": "money", "I cannot access my business files.": "files",
+                 "Seseorang mencuri kata laluan saya.": "credentials", "Saya rasa saya telah membayar penipu.": "money",
+                 "Saya tidak dapat mengakses fail perniagaan saya.": "files"}
+        for message, signal in cases.items():
+            with self.subTest(message=message):
+                self.assertIn(signal, receptionist.screen(" ".join(message.split()).casefold())[0])
+
+    def test_unpaid_and_negated_reports_stay_quiet(self):
+        for message in ("We have not paid yet.", "We have not paid the scammer", "We did not share our password",
+                        "Our supplier sent new payment instructions. We have not paid anything.",
+                        "They sent payment details and a payment request by email"):
+            with self.subTest(message=message):
+                self.assertEqual([], receptionist.screen(message.casefold())[0])
+
+
 class Negation(unittest.TestCase):
     def test_negated_signals_are_ignored(self):
         for message in ("We are not hacked, just asking about password managers", "We did not share our password",

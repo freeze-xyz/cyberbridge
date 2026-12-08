@@ -1,11 +1,19 @@
-export function sessionChat() {
-  return {session:state.session, id:null, turns:[], cards:[], draft:"", artifact:"", fields:{},
+// One chat state per conversation mode. focus is null for the general conversation.
+export function sessionChat(focus = null) {
+  return {session:state.session, focus, id:null, turns:[], cards:[], draft:"", artifact:"", fields:{},
     consent:false, operation:null, mode:null, status:null, busy:"", error:"", notice:"", report:null,
     reviewId:null, incidentId:null, showIncident:false, exposures:[], symptom:"", dismissed:new Set()};
 }
 
 export function isCurrent(chat) {
   return chat.session === state.session;
+}
+
+// A reply may repeat next_action as its first line; show it once, in the highlighted next-step box.
+export function withoutNextAction(text, nextAction) {
+  if (typeof text !== "string" || typeof nextAction !== "string" || !nextAction.trim()) return text;
+  const trimmed = text.trimStart();
+  return trimmed.startsWith(nextAction) ? trimmed.slice(nextAction.length).trimStart() : text;
 }
 
 export async function chatStatus(chat) {
@@ -22,7 +30,10 @@ export async function chatStatus(chat) {
 
 // Restore this session's latest conversation (reload continuity). The server holds only redacted text.
 export async function restoreConversation(chat) {
-  const {current} = await request("/api/chat/conversations");
+  const listing = await request("/api/chat/conversations");
+  // Each mode restores its own latest conversation; older servers only return the latest one overall.
+  const current = listing.by_focus ? listing.by_focus[chat.focus || "general"] :
+    (listing.current && (listing.current.focus || null) === chat.focus ? listing.current : null);
   if (!isCurrent(chat) || !current || chat.id || chat.turns.length) return;
   chat.id = current.conversation_id;
   chat.expires = current.expires_at;
@@ -39,7 +50,7 @@ export function syncCards(chat, pending) {
 
 export async function chatTurn(chat, message, artifacts, locale, requestId, consent) {
   if (!chat.id) {
-    const conversation = await request("/api/chat/conversations","POST",{locale});
+    const conversation = await request("/api/chat/conversations","POST",{locale,...(chat.focus ? {focus:chat.focus} : {})});
     if (!isCurrent(chat)) return;
     if (!/^chat-[0-9a-f]{32}$/.test(conversation.conversation_id || "")) throw new Error("The service did not return a conversation.");
     chat.id = conversation.conversation_id;

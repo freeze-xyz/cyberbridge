@@ -143,6 +143,63 @@ class Conversations(Base):
         self.assertTrue(turn[1]["emergency"]["urgent"])
 
 
+class FocusedConversations(Base):
+    chat_ai = False
+
+    def start(self, token, focus=None):
+        status, body = self.call("POST", "/api/guest/chat/conversations", {"locale": "en", **({"focus": focus} if focus else {})}, token)
+        self.assertEqual(200, status, body)
+        return body
+
+    def test_each_mode_keeps_its_own_conversation_and_shares_records(self):
+        token = self.guest()
+        chats = {}
+        for focus in (None, "secure", "verify", "recover"):
+            chats[focus or "general"] = self.start(token, focus)["conversation_id"]
+            self.turn(token, chats[focus or "general"], "hello")
+        current = self.call("GET", "/api/guest/chat/conversations", token=token)[1]
+        self.assertEqual({"general", "secure", "verify", "recover"}, set(current["by_focus"]))
+        self.assertEqual(chats["verify"], current["by_focus"]["verify"]["conversation_id"])
+        # A new Secure conversation replaces only the previous Secure one; other modes keep their history.
+        fresh = self.start(token, "secure")
+        self.assertEqual([chats["secure"]], fresh["replaced"])
+        after = self.call("GET", "/api/guest/chat/conversations", token=token)[1]["by_focus"]
+        self.assertEqual(fresh["conversation_id"], after["secure"]["conversation_id"])
+        self.assertEqual(chats["recover"], after["recover"]["conversation_id"])
+        self.assertEqual(1, len(after["recover"]["turns"]))
+        # Business records are shared across modes: an incident saved in Recover is visible from Secure.
+        recover = self.turn(token, chats["recover"], "Someone stole my business email password")[1]
+        card = recover["action_cards"][0]["card_id"]
+        self.assertEqual(200, self.confirm(token, chats["recover"], card)[0])
+        secure = self.turn(token, fresh["conversation_id"], "What should I fix first?")[1]
+        context = self.tool_blocks(secure)["get_business_context"]["data"]
+        self.assertEqual(1, len(context["incidents"]))
+
+    def test_focus_specific_starting_points(self):
+        token = self.guest()
+        expected = {"secure": ("Start with the short Secure check", "Help me protect my business accounts"),
+                    "verify": ("Add the suspicious message, link or supplier invoice details", "Check a suspicious message"),
+                    "recover": ("Tell me in one or two sentences what happened", "Someone stole my password")}
+        for focus, (text, option) in expected.items():
+            with self.subTest(focus=focus):
+                chat = self.start(token, focus)["conversation_id"]
+                turn = self.turn(token, chat, "hi there")[1]
+                self.assertIn(text, turn["blocks"][0]["text"])
+                self.assertIn(option, turn["follow_up"]["options"])
+                self.assertEqual(focus, turn["focus"])
+        malay = self.start(token, "recover")["conversation_id"]
+        turn = self.turn(token, malay, "helo", locale="ms")[1]
+        self.assertIn("Seseorang mencuri kata laluan saya", turn["follow_up"]["options"])
+
+    def test_new_user_without_knowledge_gets_a_starting_point(self):
+        token = self.guest()
+        chat = self.start(token)["conversation_id"]
+        turn = self.turn(token, chat, "I want to protect my business, but I don't know anything about cybersecurity.")[1]
+        self.assertIn("Start with the short Secure check", turn["blocks"][0]["text"])
+        self.assertIn("Open Secure and answer the short questions", turn["next_action"])
+        self.assertTrue(turn["follow_up"]["options"])
+
+
 class NoWorkspaceCap(Base):
     per_workspace = 0
     requests = 4

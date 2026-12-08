@@ -17,7 +17,7 @@ import re
 import secrets
 from time import time
 
-from ..ai import intelligence
+from ..ai import guidance, intelligence
 from ..ai.converse import ConverseRequest, converse_provider
 from ..ai.pilot import Pilot, PilotLimit, PilotReceipt, PilotSettings, provider
 from ..ai.providers import AIProviderError
@@ -30,7 +30,7 @@ from .service import BusinessConflict, MissingRecord, present
 from .storage import Conflict
 
 TTL = 8 * 3600
-MAX_CONVERSATIONS = 2
+MAX_CONVERSATIONS = 4  # One active conversation per focus: general, secure, verify and recover.
 MAX_TURNS = 10
 MAX_MESSAGE = 1200
 MAX_ARTIFACTS = 3
@@ -52,6 +52,41 @@ CAPABILITIES = {
                   "Practical guides", "Confirmed incident, progress and reassessment updates", "Security report"],
     "unavailable": ["Website scanning or visiting links", "Opening files or screenshots", "Signing in to or changing any account",
                     "Contacting banks, suppliers or authorities", "Monitoring systems", "Confirming that anything is safe"],
+}
+# Rule-based starting points when no specific problem has been described yet (code-owned, English and Malay).
+STARTING_POINTS = {
+    "general": {"text": ("Tell me what is worrying you in your own words, for example a message you do not trust, a payment "
+                         "request, a password you shared, or that you simply want to start protecting the business.",
+                         "Ceritakan kebimbangan anda dengan kata-kata sendiri, contohnya mesej yang meragukan, permintaan bayaran, "
+                         "kata laluan yang dikongsi, atau anda mahu mula melindungi perniagaan."),
+                "options": [("Help me protect my business", "Bantu saya melindungi perniagaan saya"),
+                            ("I received something suspicious", "Saya menerima sesuatu yang mencurigakan"),
+                            ("Something happened and I need help", "Sesuatu telah berlaku dan saya perlukan bantuan")]},
+    "secure": {"text": ("Start with the short Secure check: a few yes or no questions about your accounts, backups and website. "
+                        "It gives you a ranked list of what to fix first.",
+                        "Mulakan dengan semakan Secure yang ringkas: beberapa soalan ya atau tidak tentang akaun, sandaran dan "
+                        "laman web anda. Anda akan mendapat senarai perkara untuk dibaiki mengikut keutamaan."),
+               "options": [("Help me protect my business accounts", "Bantu saya melindungi akaun perniagaan saya"),
+                           ("Help me improve my website security", "Bantu saya meningkatkan keselamatan laman web saya"),
+                           ("Help me back up my business files", "Bantu saya membuat sandaran fail perniagaan")]},
+    "verify": {"text": ("Add the suspicious message, link or supplier invoice details with Add evidence, then send. CyberBridge "
+                        "checks them offline and explains what looks wrong.",
+                        "Tambah mesej, pautan atau butiran invois pembekal yang mencurigakan melalui Tambah bukti, kemudian hantar. "
+                        "CyberBridge menyemaknya secara luar talian dan menerangkan apa yang kelihatan salah."),
+               "options": [("Check a suspicious message", "Semak mesej yang mencurigakan"),
+                           ("Check a suspicious link", "Semak pautan yang mencurigakan"),
+                           ("Compare supplier payment details", "Bandingkan butiran bayaran pembekal")],
+               "next": ("Add the message, link or invoice fields with Add evidence and send them.",
+                        "Tambah mesej, pautan atau medan invois melalui Tambah bukti dan hantar.")},
+    "recover": {"text": ("Tell me in one or two sentences what happened: what was shared, paid or changed, and when. You will get "
+                         "the urgent steps first.",
+                         "Ceritakan dalam satu atau dua ayat apa yang berlaku: apa yang dikongsi, dibayar atau diubah, dan bila. "
+                         "Anda akan mendapat langkah segera dahulu."),
+                "options": [("Someone stole my password", "Seseorang mencuri kata laluan saya"),
+                            ("I think I paid a scammer", "Saya rasa saya telah membayar penipu"),
+                            ("I cannot access my business files", "Saya tidak dapat mengakses fail perniagaan saya")],
+                "next": ("Describe what happened, including what was shared, paid or changed.",
+                         "Terangkan apa yang berlaku, termasuk apa yang dikongsi, dibayar atau diubah.")},
 }
 # Optional conversation focus chosen in the UI. It guides the model; every tool stays available for cross-service problems.
 FOCUS = {"secure": "Secure (prevent problems and check the business's protections)",
@@ -577,21 +612,30 @@ class ChatService:
         conversation = {"id": f"chat-{secrets.token_hex(16)}", "locale": locale, "created_at": now, "expires_at": now + TTL,
                         "turns": [], "cards": {}, "artifacts": {}, "aliases": {}, **({"focus": focus} if focus else {})}
 
+        replaced = []
+
         def add(scope, workspace):
             from dataclasses import replace
-            kept = sorted(self._active(workspace.conversations, now).values(), key=lambda item: item["created_at"])
-            kept = kept[-(MAX_CONVERSATIONS - 1):]
+            # A new conversation replaces only the previous one with the same focus. Other modes keep their history,
+            # and business records (incidents, findings, reports) are never touched.
+            key = focus or "general"
+            active = sorted(self._active(workspace.conversations, now).values(), key=lambda item: item["created_at"])
+            replaced[:] = [item["id"] for item in active if (item.get("focus") or "general") == key]
+            kept = [item for item in active if (item.get("focus") or "general") != key][-(MAX_CONVERSATIONS - 1):]
             return replace(workspace, conversations={item["id"]: item for item in kept} | {conversation["id"]: conversation})
 
         self.platform._change(actor, add)
-        return self._view(conversation)
+        return self._view(conversation) | {"replaced": replaced}
 
     def current(self, actor: str) -> dict:
         workspace = self.platform.current(actor)
         if workspace is None:
             raise MissingRecord("Finish business onboarding first")
         active = sorted(self._active(workspace.conversations, int(time())).values(), key=lambda item: item["created_at"])
-        return {"current": self._view(active[-1]) if active else None}
+        by_focus = {}
+        for item in active:  # Latest conversation per focus, so each mode restores its own history.
+            by_focus[item.get("focus") or "general"] = self._view(item)
+        return {"current": self._view(active[-1]) if active else None, "by_focus": by_focus}
 
     def get(self, actor: str, conversation_id: str) -> dict:
         workspace = self.platform.current(actor)
@@ -687,6 +731,8 @@ class ChatService:
         # Exposures the user's own words reported in this conversation (deterministic screen). Model tool arguments
         # cannot add "funds moved" beyond these.
         state["reported"] = sorted(set(state.get("reported", [])) | set(exposures))
+        # The conversation's focus decides the rule-based starting point; a clear request of another kind wins.
+        route = guidance.route_question(text, "auto", "auto") or state.get("focus")
         tools = _Tools(self, workspace, state, raw, locale)
         pilot, reason = self._pilot()
         validation = None
@@ -703,9 +749,9 @@ class ChatService:
             if result.get("fallback"):
                 reason = result["fallback"]
                 validation = {"passed": False, "rule": result["validation"]} if result.get("validation") else None
-                result = self._rule_turn(tools, handles, exposures, symptoms, topics, locale, result["blocks"], result["usage"])
+                result = self._rule_turn(tools, handles, exposures, symptoms, topics, locale, result["blocks"], result["usage"], route)
         else:
-            result = self._rule_turn(tools, handles, exposures, symptoms, topics, locale, [], None)
+            result = self._rule_turn(tools, handles, exposures, symptoms, topics, locale, [], None, route)
         turn = {"turn_id": f"turn-{len(state['turns']) + 1}", "request_id": request_id, "created_at": now, "locale": locale,
                 "user_text": redacted, "mode": result["mode"], "reason": None if result["mode"] == "ai" else reason,
                 "emergency": {"urgent": bool(steps), "steps": steps, "provenance": "rule_based"},
@@ -734,7 +780,7 @@ class ChatService:
             return replace(workspace, conversations=workspace.conversations | {conversation_id: state})
         self.platform._change(actor, save)
 
-    def _rule_turn(self, tools: _Tools, handles, exposures, symptoms, topics, locale, prior_blocks, usage) -> dict:
+    def _rule_turn(self, tools: _Tools, handles, exposures, symptoms, topics, locale, prior_blocks, usage, route=None) -> dict:
         """Deterministic fallback: runs the relevant tools by rule and composes code-owned text."""
         blocks = [block for block in prior_blocks if block["type"] == "tool_result"]
 
@@ -789,21 +835,27 @@ class ChatService:
                                     "CyberBridge can guide you through the Secure website questions and practical steps instead.",
                             "Imbasan laman web secara langsung tiada dalam prototaip ini, jadi tiada apa-apa diperiksa. "
                             "CyberBridge boleh membimbing anda melalui soalan laman web Secure dan langkah praktikal."))
-        if not lines:
-            lines.append(_t(locale, "Tell me what happened, or paste the suspicious message, link or invoice, and I will check it.",
-                            "Beritahu apa yang berlaku, atau tampal mesej, pautan atau invois yang mencurigakan untuk disemak."))
-        # One clear next action, chosen by rule: the incident's first step, then the website guidance, then the top gap.
+        follow_up = None
+        guide = None if (exposures or symptoms or indicators or website) else STARTING_POINTS.get(route or "general")
+        if guide:
+            # No specific problem described yet: a focused starting point with selectable next choices.
+            lines.append(_t(locale, *guide["text"]))
+            follow_up = {"question": _t(locale, "What would you like to do?", "Apa yang anda mahu lakukan?"),
+                         "options": [_t(locale, *option) for option in guide["options"]]}
+        # One clear next action, chosen by rule: the incident's first step, then the website guidance, then the focus.
         next_action = None
         if triage and "error" not in triage:
             first_step = triage["steps"][0]
             next_action = f"{first_step['title']}: {first_step['text']}"
+        elif guide and route in ("verify", "recover"):
+            next_action = _t(locale, *guide["next"])
         elif website or isinstance(context, dict) and not context.get("latest_secure_answers"):
             next_action = _t(locale, "Open Secure and answer the short questions, including the website ones, to get your priority list.",
                              "Buka Secure dan jawab soalan ringkas, termasuk soalan laman web, untuk mendapatkan senarai keutamaan.")
         elif gaps and gaps[0] in intelligence.ACTIONS:
             next_action = intelligence.ACTIONS[gaps[0]] + "."
         text = " ".join(lines)
-        return {"mode": "rule_based", "usage": usage, "next_action": next_action, "follow_up": None,
+        return {"mode": "rule_based", "usage": usage, "next_action": next_action, "follow_up": follow_up,
                 "blocks": [{"type": "text", "text": text, "provenance": "rule_based"}, *blocks]}
 
     def _ai_turn(self, pilot, scope, conversation_id, request_id, state, tools, redacted, handles, signals, locale) -> dict:

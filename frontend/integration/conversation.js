@@ -1,8 +1,10 @@
 import {articleList,englishContent,language,languagePicker,priorityList,sourceLabel,textList,tr,workspaceTarget} from "./shared.js";
 import {reportDocument} from "./reports.js";
 import {chatMarkdown} from "./chat-markdown.js";
-import {artifactFrom,chatStatus,chatTurn,confirmCard,isCurrent,restoreConversation,saveIncident,saveReview,sessionChat,syncCards} from "./chat-api.js";
+import {artifactFrom,chatStatus,chatTurn,confirmCard,isCurrent,restoreConversation,saveIncident,saveReview,sessionChat,syncCards,withoutNextAction} from "./chat-api.js";
 
+// One conversation per mode. Secure, Verify and Recover are focused modes of the same assistant and share business records.
+const chats = {};
 let currentChat;
 const sources = refs => refs?.length ? `<ul class="cb-sources">${refs.map(ref =>
   `<li>${esc(ref.alias)} · ${esc(sourceLabel(ref.provenance))} · ${esc(String(ref.kind).replaceAll("_"," "))}</li>`).join("")}</ul>` : "";
@@ -14,14 +16,16 @@ const serviceName = {secure:"Secure",verify:"Verify",recover:"Recover"};
 const reviewFrom = chat => state.response.investigations.find(item => item.id === chat.reviewId);
 const incidentFrom = chat => state.response.incidents.find(item => item.id === chat.incidentId);
 const focusMode = () => path().split("-")[1] || "general";
+const modeLabel = mode => serviceName[mode] || "";
 const starters = {
   general: [
     ["Help me figure out where to start.","Bantu saya menentukan langkah pertama."],
-    ["I received a message I don't trust.","Saya menerima mesej yang mencurigakan."],
-    ["Something happened and I need help now.","Sesuatu telah berlaku dan saya perlukan bantuan sekarang."],
+    ["Help me protect my business.","Bantu saya melindungi perniagaan saya."],
+    ["I received something suspicious.","Saya menerima sesuatu yang mencurigakan."],
+    ["Something happened and I need help.","Sesuatu telah berlaku dan saya perlukan bantuan."],
   ],
   secure: [
-    ["Help me protect my business.","Bantu saya melindungi perniagaan saya."],
+    ["Check my business security.","Semak keselamatan perniagaan saya."],
     ["Help me improve my website security.","Bantu saya meningkatkan keselamatan laman web saya."],
     ["Help me protect my business accounts.","Bantu saya melindungi akaun perniagaan saya."],
   ],
@@ -37,10 +41,10 @@ const starters = {
   ],
 };
 const introductions = {
-  general: [["How can we help?","Bagaimana kami boleh membantu?"],["Tell us what is worrying you, in your own words.","Ceritakan kebimbangan anda dengan kata-kata sendiri."]],
-  secure: [["What would you like to protect?","Apakah yang ingin anda lindungi?"],["Get practical advice for your website, accounts or day-to-day work.","Dapatkan panduan untuk laman web, akaun atau kerja harian anda."]],
-  verify: [["What would you like to check?","Apakah yang ingin anda semak?"],["Tell us what looks unusual. Add a message, link or invoice fields when you have them.","Terangkan perkara yang mencurigakan. Tambah mesej, pautan atau medan invois jika ada."]],
-  recover: [["What happened?","Apa yang berlaku?"],["Describe what went wrong so we can help you decide what to do first.","Terangkan apa yang berlaku supaya kami boleh membantu anda memilih tindakan pertama."]],
+  general: [["How can we help protect your business?","Bagaimana kami boleh membantu melindungi perniagaan anda?"],["Tell us what is worrying you, in your own words. No security knowledge needed.","Ceritakan kebimbangan anda dengan kata-kata sendiri. Tiada pengetahuan keselamatan diperlukan."]],
+  secure: [["Let's protect your business.","Mari lindungi perniagaan anda."],["Prevent problems before they happen: your accounts, website, backups and day-to-day work.","Cegah masalah sebelum berlaku: akaun, laman web, sandaran dan kerja harian anda."]],
+  verify: [["What would you like to investigate?","Apakah yang ingin anda siasat?"],["Check a message, link or supplier payment details before you act. Add them with Add evidence.","Semak mesej, pautan atau butiran bayaran pembekal sebelum bertindak. Tambah melalui Tambah bukti."]],
+  recover: [["Let's get your business back on track.","Mari pulihkan perniagaan anda."],["Tell us what already happened. You get the urgent steps first, then a recovery plan.","Ceritakan apa yang telah berlaku. Anda akan mendapat langkah segera dahulu, kemudian pelan pemulihan."]],
 };
 const evidenceKinds = {message:["Message","Mesej"],url:["Link","Pautan"],invoice:["Invoice fields","Medan invois"]};
 
@@ -92,6 +96,8 @@ function reasonText(reason) {
     consent_required:tr("AI not used because consent was not given","AI tidak digunakan kerana tiada persetujuan"),
     invalid_output:tr("the AI reply did not pass safety checks","balasan AI tidak lulus semakan keselamatan"),
     ai_incomplete:tr("the AI reply was incomplete","balasan AI tidak lengkap"),
+    ledger_busy:tr("many people are using AI right now, so CyberBridge rules answered; try again in a moment",
+      "ramai sedang menggunakan AI, jadi peraturan CyberBridge menjawab; cuba lagi sebentar lagi"),
   };
   if (Object.hasOwn(reasons,reason)) return reasons[reason];
   return typeof reason === "string" && reason.startsWith("provider_") ?
@@ -131,15 +137,23 @@ function reply(turn,index,chat) {
     ${tag(tr("Review required","Semakan diperlukan"))}</div>
     ${answer.reason ? `<p class="small muted">${esc(reasonText(answer.reason))}</p>` : ""}
     <div class="cb-chat-tools">${answer.blocks.map((block,blockIndex) => {
-      if (block.type === "text") return `<div class="cb-chat-reply">${chatMarkdown(block.text)}</div>${sources(block.evidence)}${blockIndex === 0 ? nextAction : ""}`;
+      if (block.type === "text") {
+        // The next step is shown once, highlighted, and not repeated as the first line of the reply.
+        const step = blockIndex === 0 && typeof answer.next_action === "string" && answer.next_action.trim() ?
+          `<div class="cb-chat-next" data-chat-next><strong>${tr("Next step","Langkah seterusnya")}</strong>${chatMarkdown(answer.next_action)}</div>` : "";
+        const body = blockIndex === 0 ? withoutNextAction(block.text,answer.next_action) : block.text;
+        return `${step}${body ? `<div class="cb-chat-reply">${chatMarkdown(body)}</div>` : ""}${sources(block.evidence)}${blockIndex === 0 ? nextAction : ""}`;
+      }
       const key = `tool-${index}-${blockIndex}`;
       return `<details class="cb-chat-tool" data-chat-detail="${key}"${chat.detailState?.has(key) ? " open" : ""}>
         <summary>${esc(toolLabel(block.tool))} · ${block.status === "ok" ? tr("Completed","Selesai") : tr("Could not complete","Tidak dapat diselesaikan")}</summary>
         <div class="cb-chat-tool-detail"><p>${esc(block.summary)}</p><p class="small muted">${esc(provenanceLabel(block.provenance))}</p>
         ${toolDetails(block.data)}</div></details>`;
     }).join("")}</div>
-    ${answer.follow_up ? section(tr("One more detail","Satu lagi butiran"),`<p>${esc(answer.follow_up.question)}</p><div class="inline">
-      ${answer.follow_up.options.map((option,i) => button("follow-up",option,`data-turn="${index}" data-option="${i}"`)).join("")}</div>`) : ""}
+    ${answer.follow_up && (answer.follow_up.question || answer.follow_up.options?.length) ? `<div class="cb-chat-followup" data-chat-followup>
+      ${answer.follow_up.question ? `<p><strong>${esc(answer.follow_up.question)}</strong></p>` : ""}
+      ${answer.follow_up.options?.length ? `<div class="inline">${answer.follow_up.options.map((option,i) =>
+        button("follow-up",option,`data-turn="${index}" data-option="${i}"`)).join("")}</div>` : ""}</div>` : ""}
     ${answer.redactions && Object.keys(answer.redactions).length ? `<p class="small muted">${tr("Redacted by the service","Disunting oleh perkhidmatan")} ·
       ${Object.entries(answer.redactions).map(([kind,count]) => `${esc(kind.replaceAll("_"," "))} × ${esc(count)}`).join(", ")}</p>` : ""}
     ${answer.usage ? `<details class="cb-ai-details" data-chat-detail="usage-${index}"><summary>${tr("Technical details","Butiran teknikal")}</summary>
@@ -348,6 +362,9 @@ function template(chat) {
   return `<div class="cb-conversation">
   <header class="cb-chat-header"><div class="inline"><h1>${title}</h1>
     ${mode === "general" ? "" : `<a href="#conversation">${tr("All topics","Semua topik")}</a>`}</div>
+    ${mode === "general" ? "" : `<p class="small muted cb-chat-mode-note" data-chat-focus="${mode}">${tr(
+      `Focused on ${modeLabel(mode)}. Uses the same business records as the other modes.`,
+      `Fokus ${modeLabel(mode)}. Menggunakan rekod perniagaan yang sama dengan mod lain.`)}</p>`}
     <div class="cb-chat-settings"><div class="small cb-chat-status" aria-live="polite">${allowance(chat)}</div>${languagePicker()}</div></header>
   <div class="cb-chat-scroll" aria-label="${tr("Conversation timeline","Garis masa perbualan")}"><div class="stack cb-chat-column">
   ${state.session.renewed ? `<p class="notice" role="status">${tr("The previous guest session expired. This is a fresh workspace.",
@@ -358,6 +375,16 @@ function template(chat) {
   <div class="cb-chat-transcript" role="log" aria-label="${tr("Conversation","Perbualan")}">${chat.turns.map((turn,index) => reply(turn,index,chat)).join("")}</div>
   ${chat.busy ? `<p class="notice" role="status">${esc(chat.busy)}</p>` : ""}
   ${chat.error ? `<p class="error" role="alert" tabindex="-1" data-chat-error>${esc(chat.error)}</p>` : ""}
+  ${chat.limitReached ? `<div>${button("confirm-new",tr("Continue in a new conversation","Teruskan dalam perbualan baharu"))}</div>` : ""}
+  ${chat.confirmNew ? section(tr("Start a new conversation?","Mulakan perbualan baharu?"),`<p>${modeLabel(mode) ?
+      tr(`Your current ${modeLabel(mode)} conversation will be replaced when you send your first new message.`,
+        `Perbualan ${modeLabel(mode)} semasa akan diganti apabila anda menghantar mesej baharu pertama.`) :
+      tr("Your current general conversation will be replaced when you send your first new message.",
+        "Perbualan umum semasa akan diganti apabila anda menghantar mesej baharu pertama.")}
+    ${tr("Your business records, incidents, findings and reports stay. Other modes keep their own conversations.",
+      "Rekod, insiden, penemuan dan laporan perniagaan anda kekal. Mod lain mengekalkan perbualan masing-masing.")}</p>
+    <div class="inline">${button("confirm-new",tr("Start new conversation","Mulakan perbualan baharu"))}
+    ${button("keep-conversation",tr("Keep this conversation","Teruskan perbualan ini"))}</div>`,'data-chat-confirm-new') : ""}
   ${chat.notice ? `<p class="success" role="status" tabindex="-1" data-chat-notice>${esc(chat.notice)}</p>` : ""}
   ${review ? reviewCard(review,chat) : ""}
   ${chat.showIncident ? confirmIncidentForm(chat) : ""}
@@ -382,17 +409,31 @@ function template(chat) {
   </form></footer></div>`;
 }
 
+function chatFor(mode) {
+  let chat = chats[mode];
+  if (!chat || !isCurrent(chat)) {
+    chat = sessionChat(mode === "general" ? null : mode);
+    const known = Object.values(chats).find(item => item && isCurrent(item) && item.mode);
+    if (known) Object.assign(chat,{mode:known.mode,status:known.status});
+    chats[mode] = chat;
+  }
+  return chat;
+}
+
 export function mountConversation(main) {
-  if (!currentChat || !isCurrent(currentChat)) currentChat = sessionChat();
-  const chat = currentChat;
+  const chat = currentChat = chatFor(focusMode());
   main.classList.add("cb-workspace","cb-chat-main");
   main.lang = language();
   layout(main,chat);
   if (!chat.mode && !chat.checking) {
     chat.checking = true;
+    chat.restored = true;
     chatStatus(chat).then(() => chat.mode === "connected" ? restoreConversation(chat) : null)
       .catch(error => { chat.statusError = error.message; })
       .finally(() => { chat.checking = false; paint(chat); });
+  } else if (chat.mode === "connected" && !chat.restored) {
+    chat.restored = true;
+    restoreConversation(chat).catch(() => {}).finally(() => paint(chat));
   }
 }
 
@@ -433,7 +474,11 @@ async function perform(chat,label,callback,focus = "") {
   paint(chat,"",'.cb-chat-column > [role="status"].notice');
   try { await callback(); }
   catch (error) {
-    if (error.status === 404 && chat.mode === "connected") {
+    if (error.status === 409 && /turn limit/i.test(error.message || "")) {
+      chat.limitReached = true;
+      chat.error = tr("This conversation is full. Continue in a new conversation; your business records carry over.",
+        "Perbualan ini sudah penuh. Teruskan dalam perbualan baharu; rekod perniagaan anda kekal.");
+    } else if (error.status === 404 && chat.mode === "connected") {
       chat.error = tr("The conversation or action is unavailable or expired. Start a new conversation to continue.",
         "Perbualan atau tindakan tiada atau tamat tempoh. Mulakan perbualan baharu.");
     } else chat.error = error.message;
@@ -513,12 +558,15 @@ function showReport(chat) {
 }
 
 function freshConversation(chat) {
-  const newChat = sessionChat();
-  newChat.mode = chat.mode;
-  newChat.status = chat.status;
-  newChat.statusError = chat.statusError;
-  currentChat = newChat;
-  if (path() !== "conversation") navigate("conversation");
+  // A new conversation in the same mode. The previous one for this mode is replaced only when the first new message is
+  // sent; other modes keep their conversations, and business records are never touched.
+  const mode = conversationRoutes.includes(path()) ? focusMode() : "general";
+  const newChat = sessionChat(mode === "general" ? null : mode);
+  Object.assign(newChat,{mode:chat.mode,status:chat.status,statusError:chat.statusError,restored:true,
+    notice:chat.turns?.length ? tr("New conversation started. Your business records, incidents and reports are still available.",
+      "Perbualan baharu dimulakan. Rekod, insiden dan laporan perniagaan anda masih tersedia.") : ""});
+  chats[mode] = currentChat = newChat;
+  if (!conversationRoutes.includes(path())) navigate("conversation");
   else {
     state.menu = false;
     document.querySelector(".sidebar")?.classList.remove("open");
@@ -632,7 +680,20 @@ app.addEventListener("click",event => {
   const chat = currentChat;
   if (!control) return;
   const action = control.dataset.chatAction;
-  if (action === "new" && state.workspace && !chat?.busy) return freshConversation(chat && isCurrent(chat) ? chat : sessionChat());
+  if (action === "new" && state.workspace && !chat?.busy) {
+    const active = chat && isCurrent(chat) ? chat : sessionChat();
+    // Ask before replacing a conversation that has messages; an empty one is simply reused.
+    if (active.turns?.length && conversationRoutes.includes(path())) {
+      active.confirmNew = true;
+      return paint(active,"[data-chat-confirm-new] button");
+    }
+    return freshConversation(active);
+  }
+  if (action === "confirm-new" && chat && !chat.busy) return freshConversation(chat);
+  if (action === "keep-conversation" && chat) {
+    chat.confirmNew = false;
+    return paint(chat,'[name="question"]');
+  }
   if (!chat || !conversationRoutes.includes(path()) || chat.busy) return;
   if (action === "starter") {
     const prompt = starters[focusMode()][Number(control.dataset.index)];

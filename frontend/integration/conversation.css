@@ -68,6 +68,12 @@ body:has(.cb-chat-main) > .skip:not(:focus) { clip-path: inset(50%); }
   color: var(--cream); font: inherit; border: 1px solid #82728e; border-radius: .48rem; cursor: pointer; padding: .6rem .7rem; margin-bottom: .4rem; }
 .sidebar-nav .cb-new-chat:hover { background: #493a55; }
 .cb-chat-main progress { width: min(100%,18rem); accent-color: var(--accent); }
+.cb-chat-main .cb-chat-next { display: grid; gap: .3rem; padding: .7rem .85rem; border: 1px solid var(--accent); border-inline-start-width: .25rem;
+  border-radius: .6rem; background: color-mix(in srgb,var(--accent) 9%,transparent); }
+.cb-chat-main .cb-chat-next > strong { font-size: .78rem; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.cb-chat-main .cb-chat-followup { display: grid; gap: .45rem; }
+.cb-chat-main .cb-chat-followup .inline { flex-wrap: wrap; gap: .4rem; }
+.cb-chat-header .cb-chat-mode-note { flex-basis: 100%; margin: 0; }
 
 @media (max-width: 720px) {
   .app-shell:has(.cb-chat-main) > .sidebar.open { position: fixed; z-index: 12; inset: 3.85rem auto 0 0; width: min(100%,19rem); }

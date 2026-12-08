@@ -321,7 +321,9 @@ class RuleBasedFallback(Base):
         chat = self.conversation(token)
         turn = self.turn(token, chat, "hello")[1]
         self.assertFalse(turn["emergency"]["urgent"])
-        self.assertIn("paste the suspicious message", turn["blocks"][0]["text"])
+        self.assertIn("Tell me what is worrying you", turn["blocks"][0]["text"])
+        self.assertEqual(["Help me protect my business", "I received something suspicious", "Something happened and I need help"],
+                         turn["follow_up"]["options"])
         self.assertEqual([], turn["action_cards"])
 
 
