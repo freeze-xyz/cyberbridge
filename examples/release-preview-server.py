@@ -59,7 +59,7 @@ class MockConverse:
             raise Conflict("The AI pilot ledger changed. No automatic model retry was performed.")
         size = request.size()
         last = request.messages[-1]["content"]
-        if any("toolResult" in block for block in last):
+        if "[CyberBridge tool results]" in last[0].get("text", ""):
             return ConverseReply(self.answer(request, last), (), "end_turn", Usage(size // 4, 220))
         return ConverseReply("", tuple(ToolUse(f"tu{i}", name, args) for i, (name, args) in enumerate(self.plan(last[0]["text"]))),
                              "tool_use", Usage(size // 4, 160))
@@ -103,8 +103,10 @@ class MockConverse:
         if self.mode == "fabricate":
             return "NEXT: Relax.\nI scanned your website and it is secure."
         malay = "Bahasa Malaysia" in request.system
-        data = [block["toolResult"]["content"][0]["json"] for block in results]
-        asked = request.messages[-3]["content"][0]["text"].casefold() if len(request.messages) >= 3 else ""
+        prompt = results[0]["text"]
+        payload = prompt.split("[CyberBridge tool results] ", 1)[1].split("\nAnswer now in text", 1)[0]
+        data = [item["result"] for item in json.loads(payload)]
+        asked = prompt.split("[CyberBridge notes]", 1)[0].casefold()
         lines = []
         triage = next((item for item in data if "category" in item and "steps" in item), None)
         if triage:

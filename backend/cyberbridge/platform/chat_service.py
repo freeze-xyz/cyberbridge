@@ -888,8 +888,9 @@ class ChatService:
         specs = tuple({key: item[key] for key in ("name", "description", "schema")} for item in TOOLS)
         system = SYSTEM.format(language=LANGUAGE[locale])
 
-        def call(number):
-            request = ConverseRequest(system, tuple(messages), specs, pilot.settings.max_output)
+        def call(number, conversation=None, offered=None):
+            request = ConverseRequest(system, tuple(conversation if conversation is not None else messages),
+                                      specs if offered is None else offered, pilot.settings.max_output)
             reply, used = pilot.invoke_converse(scope, f"chat:{conversation_id}:{request_id}:{number}", f"chat-{number}", request)
             usage["model_calls"] += 1
             usage["input_tokens"] += used["input_tokens"]
@@ -900,8 +901,6 @@ class ChatService:
         try:
             reply = call(1)
             if reply.tool_uses:
-                messages.append({"role": "assistant", "content": [*([{"text": reply.text}] if reply.text else []),
-                                 *({"toolUse": {"toolUseId": use.tool_use_id, "name": use.name, "input": use.input}} for use in reply.tool_uses)]})
                 results = []
                 for index, use in enumerate(reply.tool_uses):
                     if index < MAX_TOOL_CALLS:
@@ -910,10 +909,13 @@ class ChatService:
                             blocks.append(block)
                     else:
                         model = {"error": "Tool call limit reached for this turn"}
-                    results.append({"toolResult": {"toolUseId": use.tool_use_id, "content": [{"json": model}],
-                                                   "status": "error" if "error" in model else "success"}})
-                messages.append({"role": "user", "content": results})
-                reply = call(2)
+                    results.append({"tool": use.name, "result": model})
+                # The final call is text-only: the same history plus the sanitized tool results as data, and no tool
+                # definitions, so the model must answer within the two-call limit instead of asking for more tools.
+                final = [*messages[:-1], {"role": "user", "content": [{"text": messages[-1]["content"][0]["text"] +
+                         "\n[CyberBridge tool results] " + json.dumps(results, ensure_ascii=False, separators=(",", ":")) +
+                         "\nAnswer now in text using these results. No more tools are available in this turn."}]}]
+                reply = call(2, final, ())
                 if reply.tool_uses:
                     return {"fallback": "ai_incomplete", "blocks": blocks, "usage": usage}
             text = safe_reply(reply.text)

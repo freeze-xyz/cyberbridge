@@ -171,7 +171,8 @@ Applies when `EnableConversationAi=true` is approved:
 ## Limits and cost
 
 - At most 2 model calls per turn (one tool round, then the answer), no automatic retry, Bedrock read timeout 9 s,
-  Lambda timeout 25 s.
+  Lambda timeout 25 s. The second call is text-only: it receives the sanitized tool results as data and no tool
+  definitions (no toolConfig), so the model cannot request another tool round.
 - Each call is one ledger attempt. Code and template ceilings are 400 attempts and USD 5 (estimated). The per-workspace
   cap is `AiMaxPerWorkspace` (0 to 400; 0 means none). The ledger is never reset; counts so far stay in force.
 - Many visitors reserving at the same moment can exhaust the ledger's four optimistic retries. That turn then falls back

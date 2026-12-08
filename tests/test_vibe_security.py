@@ -360,7 +360,11 @@ class SafetyAndLimits(Base):
         statuses = [(block["tool"], block["status"]) for block in turn["blocks"] if block["type"] == "tool_result"]
         self.assertEqual([("delete_workspace", "error"), ("triage_incident", "error"), ("check_message", "error"),
                           ("propose_action_update", "error"), ("search_guides", "error")], statuses, "only five calls run per turn")
-        results = self.script.requests[1].messages[-1]["content"]
+        final = self.script.requests[1]
+        self.assertEqual((), final.tools, "the final call offers no tools, so the model must answer")
+        self.assertFalse(any("toolUse" in block or "toolResult" in block for message in final.messages for block in message["content"]))
+        text = final.messages[-1]["content"][0]["text"]
+        results = json.loads(text.split("[CyberBridge tool results] ", 1)[1].split("\nAnswer now in text", 1)[0])
         self.assertEqual(6, len(results), "every tool request gets a result")
         self.assertIn("limit", json.dumps(results[-1]))
         self.assertEqual([], turn["action_cards"])
@@ -482,6 +486,10 @@ class Units(unittest.TestCase):
         sent = ok.calls[0]
         self.assertEqual({"maxTokens": 512}, sent["inferenceConfig"])
         self.assertEqual("check_url", sent["toolConfig"]["tools"][0]["toolSpec"]["name"])
+        text_only = Client({"stopReason": "end_turn", "usage": {"inputTokens": 5, "outputTokens": 3},
+                            "output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}}})
+        BedrockConverseProvider(text_only, MODEL).converse(ConverseRequest("system", request.messages, (), 512))
+        self.assertNotIn("toolConfig", text_only.calls[0], "a text-only call sends no toolConfig")
         for bad in ({"stopReason": "max_tokens", "output": {"message": {"role": "assistant", "content": []}}},
                     {"stopReason": "end_turn", "output": {"message": {"role": "assistant", "content": [{"image": {}}]}}},
                     {"stopReason": "tool_use", "output": {"message": {"role": "assistant", "content": [

@@ -57,9 +57,10 @@ class BedrockConverseProvider:
 
     def converse(self, request: ConverseRequest) -> ConverseReply:
         try:
+            # A text-only call (no tools offered) sends no toolConfig, so the model cannot request tools.
             response = self._client.converse(modelId=self._model_id, system=[{"text": request.system}],
-                                             messages=list(request.messages), toolConfig=tool_config(request.tools),
-                                             inferenceConfig={"maxTokens": request.max_tokens})
+                                             messages=list(request.messages), inferenceConfig={"maxTokens": request.max_tokens},
+                                             **({"toolConfig": tool_config(request.tools)} if request.tools else {}))
         except Exception as error:
             raise _provider_error(error) from None
         usage = _read_usage(response)
